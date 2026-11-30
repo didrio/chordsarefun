@@ -12,6 +12,8 @@ export type BlockDrag = {
   gap: number | null
   /** Option (Mac) / Ctrl held while moving blocks: copy them (linked) instead. */
   copy: boolean
+  /** A chip dragged along the chips: the gap among them it would move to (moveSection), or null. */
+  chipGap: number | null
 }
 
 type Options = {
@@ -21,6 +23,10 @@ type Options = {
   scaleTicks: number
   spans: { start: number; length: number }[]
   onDrop: (drag: BlockDrag & { gap: number }) => void
+  /** The section chips' row: a chip dropped there is moved (reordered) instead. */
+  chipsRef?: RefObject<HTMLDivElement | null>
+  /** A chip dropped among the chips, at `gap` (0…n, counted before it's lifted out). */
+  onReorder?: (section: string, gap: number) => void
   /** Pointer went down and up on a block without moving: a click (with Shift / ⌘-Ctrl state). */
   onClick?: (mods: ClickMods) => void
 }
@@ -28,10 +34,12 @@ type Options = {
 const DRAG_THRESHOLD_PX = 4
 /** How far above/below the lane still counts as over it. */
 const LANE_MARGIN_PX = 40
+/** How far above/below the chips row still counts as over it (less than the lane: they're close). */
+const CHIPS_MARGIN_PX = 12
 
 /**
- * Pointer drag onto the song timeline: a section chip (adds it) or blocks (moves them, or
- * copies them with Option/Ctrl). Much simpler than the chord drag: the song has no grid,
+ * Pointer drag onto the song timeline: a section chip (adds it; along the chips row it moves
+ * the chip instead) or blocks (moves them, or copies them with Option/Ctrl). Much simpler than the chord drag: the song has no grid,
  * gaps or lengths to fit, only an order, so the target is a gap between blocks.
  */
 export function useBlockDrag(options: Options) {
@@ -62,8 +70,21 @@ export function useBlockDrag(options: Options) {
       const { spans, scaleTicks } = optionsRef.current
       return blockGap(spans, Math.min(Math.max((x - r.left) / r.width, 0), 1) * scaleTicks)
     }
+    /** Over the chips row: the gap between chips nearest the pointer (a chip's left half is before it). */
+    const chipGapAt = (x: number, y: number) => {
+      const row = optionsRef.current.chipsRef?.current
+      const r = row?.getBoundingClientRect()
+      if (source.kind !== 'add' || !row || !r || y < r.top - CHIPS_MARGIN_PX || y > r.bottom + CHIPS_MARGIN_PX) return null
+      if (x < r.left || x > r.right) return null
+      const chips = [...row.querySelectorAll('.section-chip')]
+      return chips.filter((c) => {
+        const box = c.getBoundingClientRect()
+        return box.left + box.width / 2 < x
+      }).length
+    }
     const update = (x: number, y: number, copy: boolean) => {
-      state = { source, x, y, gap: gapAt(x, y), copy: source.kind === 'move' && copy }
+      const chipGap = chipGapAt(x, y)
+      state = { source, x, y, gap: chipGap === null ? gapAt(x, y) : null, copy: source.kind === 'move' && copy, chipGap }
       setDrag(state)
     }
     const move = (ev: PointerEvent) => {
@@ -88,7 +109,8 @@ export function useBlockDrag(options: Options) {
       const done: BlockDrag | null = state
       if (!done) return (onClick ?? optionsRef.current.onClick)?.(mods)
       endDrag()
-      if (done.gap !== null) optionsRef.current.onDrop({ ...done, gap: done.gap })
+      if (done.chipGap !== null && done.source.kind === 'add') optionsRef.current.onReorder?.(done.source.section, done.chipGap)
+      else if (done.gap !== null) optionsRef.current.onDrop({ ...done, gap: done.gap })
     }
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape' || !state) return

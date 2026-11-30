@@ -5,6 +5,7 @@ import { progressionTrack, type Progression, type ProgressionParts } from './mus
 import type { Segment } from './music/segments'
 import { MODES, type ModeName } from './music/theory'
 import { chordClips, rescaleClips, sameClips, sigBarTicks, TICKS_PER_BEAT, type Clip, type TimeSignature } from './music/timeline'
+import { distinctColor, GRAY, hueColor, isHexColor } from './color'
 import { uniqueName } from './names'
 import { DEFAULT_MUSIC, DEFAULT_TRACK, isBpm, isClip, isTimeSignature, isTrack, migrateTrack, type Track, type TrackMusic } from './track'
 
@@ -27,6 +28,11 @@ export type Section = {
   clips: Clip[]
   bars: number
   groove: GrooveSettings
+  /**
+   * Its color, "#rrggbb" (T35): picked when it's made, so no two look alike, and changeable.
+   * Absent on sections from before: they take their kind's color (see sectionColor).
+   */
+  color?: string
 }
 
 /** One appearance of a section in the song's order (T24). Two blocks of one section are the same music. */
@@ -71,7 +77,8 @@ const isSection = (v: unknown): v is Section => {
     Array.isArray(s.clips) &&
     s.clips.every(isClip) &&
     Number.isFinite(s.bars) &&
-    isGrooveSettings(s.groove)
+    isGrooveSettings(s.groove) &&
+    (s.color === undefined || isHexColor(s.color))
   )
 }
 
@@ -240,8 +247,17 @@ export function sectionKind(name: string | null): SectionKind | null {
   return SECTION_LABELS.find((l) => letters(l.label) === base)?.kind ?? null
 }
 
-/** A section's color (hue), by its kind; null (gray) for unnamed and other sections. */
-export const sectionHue = (s: Section): number | null => SECTION_LABELS.find((l) => l.kind === sectionKind(s.name))?.hue ?? null
+/** The color of a kind of section ("Verse 2" → Verse's blue), or null for any other name. */
+export const kindColor = (name: string | null): string | null => {
+  const hue = SECTION_LABELS.find((l) => l.kind === sectionKind(name))?.hue
+  return hue === undefined ? null : hueColor(hue)
+}
+
+/** A section's color: its own, else its kind's (sections from before T35); null (gray) for unnamed and other ones. */
+export const sectionColor = (s: Section): string | null => s.color ?? kindColor(s.name)
+
+/** A color for a new section, easy to tell from every other section's (its kind's color when that's free). */
+const newColor = (song: Song, preferred: string | null) => distinctColor(song.sections.map((s) => sectionColor(s) ?? GRAY), preferred)
 
 // --- Section edits (each one undo step) --------------------------------------------------
 
@@ -250,7 +266,8 @@ const names = (song: Song, except?: string) => song.sections.filter((s) => s.id 
 /** A new, empty section named `label` (numbered if taken: "Verse 2"), with `from`'s instruments and length, last. */
 export function addSection(song: Song, id: string, label: string, fromId: string): Song {
   const from = sectionOf(song, fromId)
-  const section: Section = { id, name: uniqueName(label, names(song)), clips: [], bars: from.bars, groove: from.groove }
+  const name = uniqueName(label, names(song))
+  const section: Section = { id, name, clips: [], bars: from.bars, groove: from.groove, color: newColor(song, kindColor(name)) }
   return { ...song, sections: [...song.sections, section] }
 }
 
@@ -264,16 +281,35 @@ export function renameSection(song: Song, id: string, name: string): Song {
 }
 
 /**
- * "Make a new section from this": an independent copy (same chords, length, instruments)
- * right after it, numbered ("Chorus" → "Chorus 2"). Repeats in the arrangement stay linked to
- * the original; the copy is free to change.
+ * Duplicate a section (on a chip; "Make a new section from this" on a block): an independent
+ * copy (same chords, length, instruments) right after it, numbered ("Chorus" → "Chorus 2"),
+ * in a color of its own. Repeats in the arrangement stay linked to the original; the copy is free to change.
  */
 export function copySection(song: Song, id: string, newId: string): Song {
   const i = song.sections.findIndex((x) => x.id === id)
   if (i < 0) return song
   const s = song.sections[i]
-  const copy: Section = { ...s, id: newId, name: uniqueName(sectionName(s).replace(/\s*\d+$/, ''), names(song)) }
+  const copy: Section = { ...s, id: newId, name: uniqueName(sectionName(s).replace(/\s*\d+$/, ''), names(song)), color: newColor(song, null) }
   return { ...song, sections: [...song.sections.slice(0, i + 1), copy, ...song.sections.slice(i + 1)] }
+}
+
+/** Give a section another color ("#rrggbb"). The same color changes nothing. */
+export function setSectionColor(song: Song, id: string, color: string): Song {
+  const s = song.sections.find((x) => x.id === id)
+  if (!s || !isHexColor(color) || sectionColor(s) === color.toLowerCase()) return song
+  return { ...song, sections: song.sections.map((x) => (x === s ? { ...s, color: color.toLowerCase() } : x)) }
+}
+
+/**
+ * Move a section's chip to `gap` (0…n, counted before it's lifted out, like moveBlocks). Only the
+ * order of the chips changes, never the song's arrangement. Same place: the same song.
+ */
+export function moveSection(song: Song, id: string, gap: number): Song {
+  const i = song.sections.findIndex((s) => s.id === id)
+  if (i < 0 || gap === i || gap === i + 1) return song
+  const rest = song.sections.filter((s) => s.id !== id)
+  const at = Math.max(0, Math.min(gap > i ? gap - 1 : gap, rest.length))
+  return { ...song, sections: [...rest.slice(0, at), song.sections[i], ...rest.slice(at)] }
 }
 
 /** Delete a section and its places in the arrangement. A song always keeps at least one section. */

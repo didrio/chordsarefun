@@ -71,6 +71,75 @@ describe('resizing', () => {
   })
 })
 
+describe('selecting and stretching several chords (T35)', () => {
+  /** C in bar 1 and G in bar 3, bars 2 and 4 empty. */
+  const gappy = () => seedTrack([{ chord: 'C', bar: 0 }, { chord: 'G', bar: 2 }])
+  const barX = async (p: Page, bars: number) => {
+    const t = await p.locator('.track').boundingBox()
+    if (!t) throw new Error('No track')
+    return [t.x + (t.width * bars) / 4, t.y + t.height / 2] as [number, number]
+  }
+
+  it('dragging across empty space selects every chord it touches', async () => {
+    const p = await start(gappy())
+    await drag(p, await barX(p, 3.5), await barX(p, 0.5))
+    expect((await clips(p)).map((c) => c.selected)).toEqual([true, true])
+    expect(await p.locator('.marquee').count()).toBe(0)
+    // Starting in empty space and touching only G selects only G.
+    await drag(p, await barX(p, 1.5), await barX(p, 2.5))
+    expect((await clips(p)).map((c) => c.selected)).toEqual([false, true])
+  })
+
+  it("dragging one selected chord's edge stretches every selected chord the same amount", async () => {
+    const p = await start(full())
+    await p.mouse.click(...(await pointIn(p, 0, 0.5)))
+    await p.keyboard.down(CMD)
+    await p.mouse.click(...(await pointIn(p, 2, 0.5)))
+    await p.keyboard.up(CMD)
+    const before = await clips(p)
+    const handle = await p.locator('.track .clip').nth(0).locator('.handle.end').boundingBox()
+    if (!handle) throw new Error('No handle')
+    const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2]
+    const quarter = (before[0].right - before[0].left) / 4
+    await drag(p, [x, y], [x + quarter, y])
+    const after = await clips(p)
+    expect(after.map((c) => c.selected)).toEqual([true, false, true, false])
+    expect(after[0].right - before[0].right).toBeCloseTo(quarter, -1)
+    expect(after[2].right - before[2].right).toBeCloseTo(quarter, -1)
+    expect(after[1].left - before[1].left).toBeCloseTo(quarter, -1)
+    expect(after[3].right).toBeCloseTo(before[3].right, 0)
+    // One undo step.
+    await p.keyboard.press(`${CMD}+z`)
+    expect((await clips(p)).map((c) => Math.round(c.right))).toEqual(before.map((c) => Math.round(c.right)))
+  })
+
+  it('right-click on empty space: Fill space stretches the chord before it', async () => {
+    const p = await start(gappy())
+    await p.mouse.click(...(await barX(p, 1.5)), { button: 'right' })
+    const menu = p.locator('.chord-menu')
+    expect(await menu.locator('.chord-menu-title').textContent()).toBe('Empty space')
+    await menu.getByRole('menuitem', { name: 'Fill space' }).click()
+    const [c, g] = await clips(p)
+    expect(g.left - c.right).toBeLessThan(6)
+  })
+
+  it('Half length on a chord pulls the chords after it in; Double makes it whole again', async () => {
+    const p = await start(full())
+    const before = await clips(p)
+    await p.mouse.click(...(await pointIn(p, 1, 0.5)), { button: 'right' })
+    await p.getByRole('menuitem', { name: 'Half length' }).click()
+    const half = await clips(p)
+    expect(half[1].right - half[1].left).toBeCloseTo((before[1].right - before[1].left) / 2 - 2, -1)
+    expect(half[2].left - half[1].right).toBeLessThan(6)
+    // A full track can't double the first chord… but F has room now.
+    await p.mouse.click(...(await pointIn(p, 1, 0.5)), { button: 'right' })
+    await p.getByRole('menuitem', { name: 'Double length' }).click()
+    expect((await clips(p)).map((c) => Math.round(c.left))).toEqual(before.map((c) => Math.round(c.left)))
+    await p.mouse.click(...(await pointIn(p, 0, 0.5)), { button: 'right' })
+    expect(await p.getByRole('menuitem', { name: 'Double length' }).isDisabled()).toBe(true)
+  })
+})
+
 describe('playhead', () => {
   it('clicking the ruler moves it there', async () => {
     const p = await start(full())
@@ -171,13 +240,13 @@ describe('voicing', () => {
       }),
     )
 
-  it('the scope label names who the buttons change, even while the panel is collapsed', async () => {
+  it('the bar holds only Smooth voicing, and the rest of it toggles the panel', async () => {
     const p = await start(full())
-    const scope = p.locator('.voicing-scope')
-    expect(await scope.textContent()).toBe('All 4 chords')
-    await p.mouse.click(...(await pointIn(p, 1, 0.5)))
-    expect(await scope.textContent()).toBe('F')
-    expect(await p.getByRole('button', { name: 'Inversion higher' }).isEnabled()).toBe(true)
+    const bar = await p.locator('.voicing-panel .panel-bar').boundingBox()
+    const smooth = await p.getByRole('button', { name: 'Smooth voicing' }).boundingBox()
+    if (!bar || !smooth) throw new Error('No Voicing bar')
+    expect(smooth.x - (bar.x + bar.width)).toBeLessThan(24)
+    expect(await p.locator('.voicing-panel .panel-actions button').count()).toBe(1)
   })
 
   it('clicking a chord in the notes lane selects it, and ↑ changes only that chord', async () => {
@@ -226,6 +295,35 @@ describe('sections', () => {
     await p.getByRole('menuitem', { name: new RegExp(`^${label} `) }).click()
   }
   const chip = (p: Page, name: string) => p.locator('.section-chip-name').filter({ hasText: new RegExp(`^${name}$`) })
+
+  it('dragging a chip along the chips reorders them; Duplicate and Color… are in its menu', async () => {
+    const p = await start(full())
+    await addSection(p, 'Chorus')
+    const chorus = await chip(p, 'Chorus').boundingBox()
+    const first = await chip(p, 'Progression').boundingBox()
+    if (!chorus || !first) throw new Error('No chips')
+    await drag(p, [chorus.x + chorus.width / 2, chorus.y + chorus.height / 2], [first.x + 4, first.y + first.height / 2])
+    expect(await chips(p)).toEqual(['Chorus', 'Progression'])
+    // The song stayed empty: reordering chips doesn't arrange anything.
+    expect(await p.locator('.song-block').count()).toBe(0)
+
+    // Duplicate: a copy in a color of its own.
+    await p.locator('.section-chip-menu').first().click()
+    await p.getByRole('menuitem', { name: 'Duplicate' }).click()
+    expect(await chips(p)).toEqual(['Chorus', 'Chorus 2', 'Progression'])
+    const tints = await p.$$eval('.section-chip', (els) => els.map((el) => el.getAttribute('style') ?? ''))
+    expect(tints[0]).not.toBe(tints[1])
+
+    // Color…: a swatch, one undo step.
+    await p.locator('.section-chip-menu').first().click()
+    await p.getByRole('menuitem', { name: 'Color…' }).click()
+    await p.getByRole('radio', { name: 'Green' }).click()
+    const tint = () => p.locator('.section-chip').first().evaluate((el) => el.getAttribute('style') ?? '')
+    expect(await tint()).toMatch(/--tint: #/)
+    expect(await tint()).not.toBe(tints[0])
+    await p.keyboard.press(`${CMD}+z`)
+    expect(await tint()).toBe(tints[0])
+  })
 
   it('makes a Verse and a Chorus, edits each, and undo switches to the section it changes', async () => {
     const p = await start(full())

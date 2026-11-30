@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockSpokenName, clipSpokenName, describeBlockDrop, describeDrop, doneLabel, spokenPosition } from './dropLabel'
+import { blockSpokenName, clipSpokenName, describeBlockDrop, describeChipDrop, describeDrop, doneLabel, spokenPosition } from './dropLabel'
 import { makeChord } from './music/chord'
 import { parseChord } from './music/parse'
 import { planDrop, TICKS_PER_BAR, TICKS_PER_BEAT, type Clip, type HeldChord } from './music/timeline'
@@ -126,5 +126,16 @@ describe('spoken names (T31)', () => {
     expect(doneLabel('No room here')).toBeNull()
     expect(doneLabel('Already here')).toBeNull()
     expect(doneLabel(null)).toBeNull()
+  })
+})
+
+describe('describeChipDrop', () => {
+  const names = ['Intro', 'Verse', 'Chorus']
+  it('says where a chip lands, or that it stays', () => {
+    expect(describeChipDrop(names, 2, 0)).toBe('Move Chorus before Intro')
+    expect(describeChipDrop(names, 0, 3)).toBe('Move Intro after Chorus')
+    expect(describeChipDrop(names, 0, 2)).toBe('Move Intro after Verse')
+    expect(describeChipDrop(names, 1, 1)).toBe('Already here')
+    expect(describeChipDrop(names, 1, 2)).toBe('Already here')
   })
 })

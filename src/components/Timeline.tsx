@@ -54,12 +54,16 @@ type Props = {
   /** Enter on a focused chord: what a click does (select, inspect, play), with Shift/⌘ as for clicks. */
   onActivate: (clip: Clip, mods: ClickMods) => void
   onClipPointerDown: (clip: Clip, e: PointerEvent, grabOffset: number) => void
-  /** A resize drag began (the whole drag is one undo step). */
-  onResizeStart: () => void
+  /** A resize drag began on a chord's edge (the whole drag is one undo step; App decides what it resizes). */
+  onResizeStart: (id: string, edge: 'start' | 'end') => void
   onResize: (id: string, edge: 'start' | 'end', ticks: number) => void
   onRemove: (id: string) => void
   /** Open the chord menu for a chord at a viewport point (right-click, long-press, or its ⋯). */
   onMenu: (clip: Clip, x: number, y: number) => void
+  /** A drag across empty track space (a marquee): these chords are selected, live (added to `base` with Shift/⌘). */
+  onMarquee: (ids: string[]) => void
+  /** Right-click on empty track space: its menu (Fill space). */
+  onSpaceMenu: (ticks: number, x: number, y: number) => void
   /** Double-click on empty space: add an empty clip there. */
   onCreateEmpty: (ticks: number) => void
   /** What an empty track shows: the ways to start (buttons), centered on the track. */
@@ -67,6 +71,9 @@ type Props = {
 }
 
 const pct = (ticks: number, total: number) => `${(ticks / total) * 100}%`
+
+/** How far the pointer moves across empty space before it's a marquee rather than a click. */
+const MARQUEE_THRESHOLD_PX = 4
 
 /** Visual gap kept on each side of a clip, so neighbors (and the track edge) never touch. */
 const CLIP_GAP_PX = 2
@@ -144,6 +151,10 @@ export function Timeline(props: Props) {
   const scrubbingRef = useRef(false)
   const resizeRef = useRef<{ id: string; edge: 'start' | 'end' } | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
+  /** A drag across empty space: where it started (px and ticks) and the chords already selected (Shift/⌘). */
+  const marqueeRef = useRef<{ x: number; from: number; base: string[] } | null>(null)
+  /** The marquee drawn on the track, in ticks. */
+  const [marquee, setMarquee] = useState<{ from: number; to: number } | null>(null)
 
   const ticksAt = (clientX: number) => {
     const r = trackRef.current!.getBoundingClientRect()
@@ -193,8 +204,7 @@ export function Timeline(props: Props) {
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     resizeRef.current = { id, edge }
-    props.onResizeStart()
-    props.onSelect(id)
+    props.onResizeStart(id, edge)
   }
   const moveResize = (e: PointerEvent) => {
     const r = resizeRef.current
@@ -255,8 +265,35 @@ export function Timeline(props: Props) {
         aria-multiselectable={clips.length > 0 ? true : undefined}
         aria-orientation={clips.length > 0 ? 'horizontal' : undefined}
         onPointerDown={(e) => {
-          props.onSelect(null)
+          if (e.button !== 0) return
+          const additive = e.shiftKey || e.metaKey || e.ctrlKey
+          if (!additive) props.onSelect(null)
           props.onSeek(seekTicks(e.clientX, freeKey(e)))
+          // It may become a marquee: dragging across chords selects them (DAW-style).
+          e.currentTarget.setPointerCapture(e.pointerId)
+          marqueeRef.current = { x: e.clientX, from: ticksAt(e.clientX), base: additive ? selectedIds : [] }
+        }}
+        onPointerMove={(e) => {
+          const m = marqueeRef.current
+          if (!m || (!marquee && Math.abs(e.clientX - m.x) < MARQUEE_THRESHOLD_PX)) return
+          const to = ticksAt(e.clientX)
+          const [lo, hi] = [Math.min(m.from, to), Math.max(m.from, to)]
+          setMarquee({ from: lo, to: hi })
+          const inside = clips.filter((c) => c.start < hi && clipEnd(c) > lo).map((c) => c.id)
+          props.onMarquee([...m.base, ...inside.filter((id) => !m.base.includes(id))])
+        }}
+        onPointerUp={() => {
+          marqueeRef.current = null
+          setMarquee(null)
+        }}
+        onPointerCancel={() => {
+          marqueeRef.current = null
+          setMarquee(null)
+        }}
+        onContextMenu={(e) => {
+          if (e.target instanceof Element && e.target.closest('.clip, button')) return
+          e.preventDefault()
+          props.onSpaceMenu(ticksAt(e.clientX), e.clientX, e.clientY)
         }}
         onDoubleClick={(e) => {
           if (e.target instanceof Element && e.target.closest('.clip')) return
@@ -358,6 +395,9 @@ export function Timeline(props: Props) {
           )
         })}
 
+        {marquee && (
+          <div className="marquee" style={{ left: pct(marquee.from, totalTicks), width: pct(marquee.to - marquee.from, totalTicks) }} />
+        )}
         <div className="playhead" />
       </div>
     </div>

@@ -293,6 +293,115 @@ export function resizeClip(
   return underflow > 0 ? apply(start + underflow) : out
 }
 
+/** The clips mirrored in time (start ↔ end), so "start edge" rules can reuse "end edge" ones. */
+const mirror = (clips: Clip[], total: number) => sortClips(clips.map((c) => ({ ...c, start: total - clipEnd(c) })))
+
+/**
+ * The end of every clip in `ids` moved by `delta` (lengths change, starts stay), from left
+ * to right: a selected clip that's reached is pushed (it's being resized too), any other is
+ * trimmed, then pushed once at MIN_CLIP_TICKS, as in resizeClip. May run past the track end.
+ */
+function growEnds(sorted: Clip[], ids: Set<string>, delta: number): Clip[] {
+  let reach = -Infinity
+  return sorted.map((c) => {
+    let start = c.start
+    let end = clipEnd(c)
+    if (ids.has(c.id)) {
+      start = Math.max(start, reach)
+      end = start + c.length + delta
+    } else if (start < reach) {
+      start = reach
+      end = Math.max(end, start + MIN_CLIP_TICKS)
+    }
+    reach = Math.max(reach, end)
+    return { ...c, start, length: end - start }
+  })
+}
+
+/**
+ * Resize several clips at once (T35): the same edge of every clip in `ids` moves by the
+ * same `delta` ticks, as when you drag one of them. Growing pushes selected neighbors and
+ * trims (then pushes) the others, like resizeClip; shrinking stops at MIN_CLIP_TICKS for the
+ * shortest; nothing leaves [0, total] (the move is cut short instead).
+ */
+export function resizeClips(clips: Clip[], ids: string[], edge: 'start' | 'end', delta: number, total: number): Clip[] {
+  const set = new Set(ids)
+  const selected = clips.filter((c) => set.has(c.id))
+  if (selected.length === 0) return clips
+  // The start edge is the end edge of the mirrored track; moving it left (negative) grows.
+  const base = edge === 'end' ? sortClips(clips) : mirror(clips, total)
+  const grow = edge === 'end' ? delta : -delta
+  const shortest = Math.min(...selected.map((c) => c.length))
+  let d = Math.max(Math.round(grow), MIN_CLIP_TICKS - shortest)
+  const fits = (n: number) => Math.max(...growEnds(base, set, n).map(clipEnd)) <= total
+  if (d > 0 && !fits(d)) {
+    // The largest growth that still fits (growing only ever pushes things further right).
+    let lo = 0
+    let hi = d
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (fits(mid)) lo = mid
+      else hi = mid
+    }
+    d = lo
+  }
+  const out = growEnds(base, set, d)
+  return edge === 'end' ? out : mirror(out, total)
+}
+
+/**
+ * "Fill space" (right-click on empty track space at `x`): the chord before the gap there
+ * stretches to fill it; with none before it, the chord after it stretches back to the gap's
+ * start. Null when `x` is on a chord or there's no chord on the track.
+ */
+export function fillSpace(clips: Clip[], x: number, total: number): { clips: Clip[]; id: string } | null {
+  if (x < 0 || x >= total || clips.some((c) => c.start <= x && x < clipEnd(c))) return null
+  const before = sortClips(clips.filter((c) => clipEnd(c) <= x)).pop()
+  const after = sortClips(clips.filter((c) => c.start > x))[0]
+  const gapStart = before ? clipEnd(before) : 0
+  const gapEnd = after ? after.start : total
+  if (before) return { id: before.id, clips: clips.map((c) => (c === before ? { ...c, length: gapEnd - c.start } : c)) }
+  if (after) return { id: after.id, clips: clips.map((c) => (c === after ? { ...c, start: gapStart, length: clipEnd(c) - gapStart } : c)) }
+  return null
+}
+
+/**
+ * Double (factor 2) or Half (0.5) the clips in `ids` (T35), as if that stretch of the
+ * progression were played at half or double speed: each selected clip's length is scaled,
+ * and so is the space between two selected clips; everything after them slides along by
+ * the difference (gaps kept), so chords that touched still touch. Clips before them never
+ * move. If the end runs past the track, gaps after the selection close up (from the end
+ * backwards) to make room. Null when it can't: a halved clip would be shorter than
+ * MIN_CLIP_TICKS, or there isn't room.
+ */
+export function scaleClips(clips: Clip[], ids: string[], factor: number, total: number): Clip[] | null {
+  const set = new Set(ids)
+  const sorted = sortClips(clips)
+  if (!sorted.some((c) => set.has(c.id))) return null
+  const lastSelected = sorted.reduce((last, c, i) => (set.has(c.id) ? i : last), -1)
+  // Each clip's new length and the gap before it (the first clip's gap is from the track start).
+  const lengths = sorted.map((c) => (set.has(c.id) ? Math.round(c.length * factor) : c.length))
+  if (lengths.some((len, i) => set.has(sorted[i].id) && len < MIN_CLIP_TICKS)) return null
+  const gaps = sorted.map((c, i) => {
+    const gap = c.start - (i === 0 ? 0 : clipEnd(sorted[i - 1]))
+    return i > 0 && set.has(c.id) && set.has(sorted[i - 1].id) ? Math.round(gap * factor) : gap
+  })
+  const end = () => gaps.reduce((sum, g) => sum + g, 0) + lengths.reduce((sum, l) => sum + l, 0)
+  let over = end() - total
+  for (let i = sorted.length - 1; i > lastSelected && over > 0; i--) {
+    const take = Math.min(gaps[i], over)
+    gaps[i] -= take
+    over -= take
+  }
+  if (over > 0) return null
+  let cursor = 0
+  return sorted.map((c, i) => {
+    const start = cursor + gaps[i]
+    cursor = start + lengths[i]
+    return { ...c, start, length: lengths[i] }
+  })
+}
+
 /** Fit clips to a new track length: drop clips past the end, trim the one crossing it. */
 export function fitToLength(clips: Clip[], total: number): Clip[] {
   return clips

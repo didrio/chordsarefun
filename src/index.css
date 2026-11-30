@@ -623,6 +623,65 @@ h1 {
   border-left-color: color-mix(in srgb, var(--tint) 50%, transparent);
 }
 
+/* Dragging a chip along the row: it fades, and an accent line (inside the chip, so the row never clips it) marks where it goes. */
+.section-chip.lifted {
+  opacity: 0.4;
+}
+
+.section-chip.drop-before {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.section-chip.drop-after {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+
+/* A section's color (T35): swatches and the browser's picker, in the chord menu's frame. */
+.color-menu {
+  min-width: 0;
+  width: 13.5rem;
+}
+
+.color-swatches {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0.35rem;
+  padding: 0.35rem 0.45rem 0.5rem;
+}
+
+.color-swatch {
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #0004;
+}
+
+.color-swatch[aria-checked='true'] {
+  border-color: var(--text);
+}
+
+.color-custom {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.45rem;
+  font-size: var(--fs-sm);
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.color-custom input {
+  width: 1.8rem;
+  height: 1.5rem;
+  padding: 0;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
 .section-dot {
   flex: none;
   width: 0.5rem;
@@ -1128,6 +1187,18 @@ button.toggle[aria-pressed='true']:hover {
   width: 2px;
   pointer-events: none;
   z-index: 2;
+}
+
+/* Dragging across empty track space selects the chords it touches (T35). */
+.marquee {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: 3;
 }
 
 /* All playheads (ruler, track, notes lane) follow one variable set on .panels. */
@@ -1795,47 +1866,9 @@ input[type='text'][aria-invalid='true'] {
 }
 
 
-.voicing-scope {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  padding-right: 0.2rem;
-}
-
-.voicing-scope::after {
-  content: ':';
-}
-
-.voicing-panel .panel-head {
-  flex-wrap: wrap;
-}
-
+/* The Voicing bar: the title fills the bar up to Smooth voicing, so all of it toggles the panel. */
 .voicing-panel .panel-actions {
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.4rem 1rem;
   padding-block: 0.3rem;
-}
-
-.panel-actions .octave button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  height: 1.7rem;
-  padding-block: 0;
-}
-
-.panel-actions .octave button.arrow {
-  width: 1.9rem;
-  justify-content: center;
-  padding-inline: 0;
-}
-
-.octave {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
 }
 
 /* Rich dropdowns (scale, progressions): room for a description per option. */

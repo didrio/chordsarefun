@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type PointerEvent } from 'react'
-import { blockSpokenName, describeBlockDrop } from '../dropLabel'
+import { blockSpokenName, describeBlockDrop, describeChipDrop } from '../dropLabel'
 import { chordName } from '../music/chord'
 import { chordClips } from '../music/timeline'
 import { freeKey, IS_MAC } from '../platform'
 import type { ClickMods } from '../selection'
-import { formatDuration, sectionHue, sectionName, sectionOf, type BlockSpan, type Song } from '../song'
+import { formatDuration, sectionColor, sectionName, sectionOf, type BlockSpan, type Song } from '../song'
 import { PauseIcon, PlayIcon } from './Icons'
 import { Panel } from './Panel'
 import { SectionBar } from './SectionBar'
@@ -14,7 +14,7 @@ import { useBlockDrag, type BlockDrag } from './useBlockDrag'
 /** The song timeline always shows at least this many bars, so a short song isn't one giant block and there's room to drop. */
 const MIN_SONG_BARS = 16
 
-type SectionProps = Omit<ComponentProps<typeof SectionBar>, 'onChipPointerDown' | 'ignoreClick'>
+type SectionProps = Omit<ComponentProps<typeof SectionBar>, 'onChipPointerDown' | 'ignoreClick' | 'chipsRef' | 'chipDrag'>
 
 type Props = SectionProps & {
   open: boolean
@@ -38,6 +38,8 @@ type Props = SectionProps & {
   onDeselect: () => void
   onDrop: (drag: BlockDrag & { gap: number }) => void
   onAddAll: () => void
+  /** A chip dragged along the chips: move that section there (moveSection's gap). */
+  onReorder: (section: string, gap: number) => void
 }
 
 const pct = (ticks: number, total: number) => `${(ticks / total) * 100}%`
@@ -56,12 +58,19 @@ export function SongPanel(props: Props) {
   const scaleTicks = scaleBars * barTicks
   const nameOf = (id: string) => sectionName(sectionOf(song, id))
 
-  const { drag, begin, justDragged } = useBlockDrag({ laneRef, scaleTicks, spans, onDrop: props.onDrop })
+  const chipsRef = useRef<HTMLDivElement>(null)
+  const { drag, begin, justDragged } = useBlockDrag({ laneRef, scaleTicks, spans, onDrop: props.onDrop, chipsRef, onReorder: props.onReorder })
+  const chipDrag = drag?.source.kind === 'add' ? { id: drag.source.section, gap: drag.chipGap } : null
   const lifted = drag?.source.kind === 'move' && !drag.copy && drag.gap !== null ? drag.source.ids : []
   /** The block that takes the song's Tab stop (roving tabindex): the first selected, else the first of the edited section, else the first. */
   const tabStop = (spans.find((b) => selectedIds.includes(b.id)) ?? spans.find((b) => b.section === props.current) ?? spans[0])?.id
-  const label = drag ? describeBlockDrop(drag.source, drag.gap, song.arrangement, nameOf, { copy: drag.copy, open }) : null
-  const dragHue = drag?.source.kind === 'add' ? sectionHue(sectionOf(song, drag.source.section)) : null
+  const chipIndex = chipDrag ? props.sections.findIndex((s) => s.id === chipDrag.id) : -1
+  const label = !drag
+    ? null
+    : chipDrag && chipDrag.gap !== null
+      ? describeChipDrop(props.sections.map(sectionName), chipIndex, chipDrag.gap)
+      : describeBlockDrop(drag.source, drag.gap, song.arrangement, nameOf, { copy: drag.copy, open })
+  const dragColor = drag?.source.kind === 'add' ? sectionColor(sectionOf(song, drag.source.section)) : null
 
   // The song's playhead, and the block that's sounding, follow the audio while the song plays.
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -115,6 +124,10 @@ export function SongPanel(props: Props) {
               onRename={props.onRename}
               onFork={props.onFork}
               onDelete={props.onDelete}
+              onColor={props.onColor}
+              onColorStart={props.onColorStart}
+              chipsRef={chipsRef}
+              chipDrag={chipDrag}
               onChipPointerDown={(id, e) => begin({ kind: 'add', section: id }, e, () => {})}
               ignoreClick={justDragged}
             />
@@ -188,7 +201,7 @@ export function SongPanel(props: Props) {
                         // 2px apart, like chords on the track (visual only).
                         left: `calc(${pct(b.start, scaleTicks)} + 2px)`,
                         width: `calc(${pct(b.length, scaleTicks)} - 4px)`,
-                        ...tint(sectionHue(section)),
+                        ...tint(sectionColor(section)),
                       }}
                       title={`${name} · ${bars} bar${bars === 1 ? '' : 's'}: click to edit it, drag to move it (hold the copy key to copy)`}
                       data-block-id={b.id}
@@ -270,7 +283,10 @@ export function SongPanel(props: Props) {
         </div>
       </Panel>
       {drag && (
-        <div className={drag.gap !== null ? 'drag-ghost over' : 'drag-ghost'} style={{ left: drag.x, top: drag.y, ...tint(dragHue) }}>
+        <div
+          className={drag.gap !== null || drag.chipGap !== null ? 'drag-ghost over' : 'drag-ghost'}
+          style={{ left: drag.x, top: drag.y, ...tint(dragColor) }}
+        >
           <span className="ghost-symbol">
             {drag.copy && <span aria-hidden>+ </span>}
             {drag.source.kind === 'add'

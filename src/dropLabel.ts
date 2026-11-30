@@ -65,6 +65,17 @@ export function describeBlockDrop(
   return `${verb} ${what} after ${nameOf(stays[g - 1].section)}`
 }
 
+/**
+ * Dragging a section chip along the chips (T35): "Move Chorus before Verse", "Move Chorus after
+ * Bridge", or "Already here". `names` are the chips in order, `index` the dragged one, `gap` 0…n
+ * counted before it's lifted out (moveSection).
+ */
+export function describeChipDrop(names: string[], index: number, gap: number): string {
+  if (gap === index || gap === index + 1) return 'Already here'
+  const what = names[index]
+  return gap < index ? `Move ${what} before ${names[gap]}` : `Move ${what} after ${names[gap - 1]}`
+}
+
 // --- What a screen reader hears (T31) -------------------------------------------------------
 
 /** Where a chord starts, in words: "bar 2", or "bar 2, beat 3" when it doesn't start on the 1. */

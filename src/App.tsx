@@ -6,7 +6,6 @@ import { ProgressionBrowser } from './components/ProgressionBrowser'
 import { HomeNotice } from './components/HomeNotice'
 import { DiceIcon } from './components/DiceIcon'
 import { InstrumentsPanel } from './components/InstrumentsPanel'
-import { ArrowIcon } from './components/ArrowIcon'
 import { HelpTip } from './components/HelpTip'
 import { ExportMenu, type ExportChoice } from './components/ExportMenu'
 import { ExportStatus, type ExportJob } from './components/ExportStatus'
@@ -18,7 +17,7 @@ import { SongPanel } from './components/SongPanel'
 import type { BlockDrag } from './components/useBlockDrag'
 import { Timeline } from './components/Timeline'
 import { useChordDrag, type DragState } from './components/useChordDrag'
-import { describeBlockDrop, describeDrop, doneLabel, heldName } from './dropLabel'
+import { describeBlockDrop, describeChipDrop, describeDrop, doneLabel, heldName } from './dropLabel'
 import { isFreshStorage, legacyMusic, sessionPrefix, songHistory, useSessions, type Sessions } from './session'
 import { downloadBackup, IMPORT_FULL, readImport } from './backup'
 import { SaveWarning } from './components/SaveWarning'
@@ -39,6 +38,8 @@ import {
   blockSpans,
   changedSection,
   copySection,
+  moveSection,
+  setSectionColor,
   duplicateBlocks,
   forkBlock,
   insertBlocks,
@@ -109,6 +110,7 @@ import {
   addNextEmptyClip,
   chordClips,
   dropChanges,
+  clipEnd,
   fitToLength,
   gridStep,
   GRIDS,
@@ -118,6 +120,9 @@ import {
   playbackEnd,
   removeClip,
   resizeClip,
+  resizeClips,
+  fillSpace,
+  scaleClips,
   sameClips,
   sigBarTicks,
   sigBeatTicks,
@@ -613,6 +618,57 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     setInspectorTab((t) => (t === 'flavors' ? 'ideas' : t))
   }
 
+  /**
+   * Dragging a chord's edge. With several chords selected and one of them grabbed, every selected
+   * chord's same edge moves by the same amount (resizeClips, from the clips as they were when the
+   * drag began); otherwise that chord alone (resizeClip). The whole drag is one undo step.
+   */
+  const resizeFrom = useRef<{ clips: Clip[]; ids: string[]; origin: number } | null>(null)
+  const startResize = (id: string, edge: 'start' | 'end') => {
+    track.beginGesture()
+    const grabbed = clips.find((c) => c.id === id)
+    const group = selectedIds.length > 1 && selectedIds.includes(id)
+    resizeFrom.current = group && grabbed ? { clips, ids: selectedIds, origin: edge === 'end' ? clipEnd(grabbed) : grabbed.start } : null
+    if (!group) selectOnly(id)
+  }
+  const resizeTo = (id: string, edge: 'start' | 'end', ticks: number) => {
+    const from = resizeFrom.current
+    track.updateGesture(
+      withClips((c) => (from ? resizeClips(from.clips, from.ids, edge, ticks - from.origin, totalTicks) : resizeClip(c, id, edge, ticks, totalTicks))),
+    )
+  }
+
+  /** Right-click on empty track space: its menu, and the spot it was opened on (ticks). */
+  const [spaceMenu, setSpaceMenu] = useState<{ ticks: number; x: number; y: number } | null>(null)
+  const spaceMenuGroups = (ticks: number): ChordMenuGroup[] => {
+    const fill = fillSpace(clips, ticks, totalTicks)
+    const filler = fill && clips.find((c) => c.id === fill.id)
+    const fillerName = filler?.chord ? chordName(filler.chord) : 'the empty spot'
+    return [
+      [
+        {
+          id: 'fill',
+          label: 'Fill space',
+          disabled: !fill,
+          title: fill ? `Stretch ${fillerName} to fill this space` : 'Add a chord first',
+          onSelect: () => {
+            if (!fill) return
+            setClips(() => fill.clips)
+            announce(`${fillerName} fills the space`)
+          },
+        },
+      ],
+    ]
+  }
+
+  /** Double (2) or Half (0.5) the selected chords' lengths; the chords after them slide along (scaleClips). */
+  const scaleSelected = (factor: number) => {
+    const next = scaleClips(clips, selectedIds, factor, totalTicks)
+    if (!next) return
+    setClips(() => next)
+    announce(`${chordsWord(selectedIds)}: ${factor > 1 ? 'double' : 'half'} length`)
+  }
+
   /** The chord menu: where it's open (viewport pixels), or null. It acts on the selection. */
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   /** Right-click or ⋯ on a chord: acts on the selection, or on that chord if it isn't selected. */
@@ -914,6 +970,8 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     const invertable = (dir: 1 | -1) =>
       withChords.length > 0 && withChords.every((c) => c.chord && canInvert(c.chord, dir))
     const shiftable = (dir: 1 | -1) => withChords.length > 0 && withChords.every((c) => c.chord && shiftOctave(c.chord, dir))
+    const canDouble = scaleClips(clips, selectedIds, 2, totalTicks) !== null
+    const canHalve = scaleClips(clips, selectedIds, 0.5, totalTicks) !== null
     return [
       [
         { id: 'ideas', label: 'Ideas for this spot', disabled: !one, title: one ? undefined : needOne, onSelect: () => showTab('ideas') },
@@ -930,6 +988,24 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
         { id: 'inv-down', label: 'Lower inversion', shortcut: '↓', disabled: !invertable(-1), onSelect: () => invertChords(-1) },
         { id: 'oct-up', label: 'Octave up', shortcut: '⇧↑', disabled: !shiftable(1), onSelect: () => shiftOctaves(1) },
         { id: 'oct-down', label: 'Octave down', shortcut: '⇧↓', disabled: !shiftable(-1), onSelect: () => shiftOctaves(-1) },
+      ],
+      [
+        {
+          id: 'double',
+          label: 'Double length',
+          disabled: !canDouble,
+          title: canDouble
+            ? 'Twice as long; the chords after slide along'
+            : 'No room: the chords after would run off the end (make the track longer under Length)',
+          onSelect: () => scaleSelected(2),
+        },
+        {
+          id: 'half',
+          label: 'Half length',
+          disabled: !canHalve,
+          title: canHalve ? 'Half as long; the chords after move up' : 'Too short to halve',
+          onSelect: () => scaleSelected(0.5),
+        },
       ],
       [
         { id: 'duplicate', label: 'Duplicate', shortcut: DUPLICATE_KEY, onSelect: duplicateSelected },
@@ -949,7 +1025,7 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
       ? (selectedClips[0]!.chord ? chordName(selectedClips[0]!.chord) : 'Empty spot')
       : `${selectedClips.length} chords`
 
-  /** Who the Voicing buttons act on, in words. */
+  /** Who the inversion and octave keys act on, in words (what's announced). */
   const voicingScope =
     octaveTargets.length === 0
       ? 'No chords yet'
@@ -1350,6 +1426,14 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
         onDeselect={() => setBlockSelection(EMPTY_SELECTION)}
         onDrop={dropOnSong}
         onAddAll={addEverySection}
+        onReorder={(id, gap) => {
+          const names = sections.map(sectionName)
+          const i = sections.findIndex((x) => x.id === id)
+          if (i >= 0) announce(doneLabel(describeChipDrop(names, i, gap)))
+          song.commit((s) => moveSection(s, id, gap))
+        }}
+        onColor={(id, color, live) => (live ? song.updateGesture : song.commit)((s) => setSectionColor(s, id, color))}
+        onColorStart={song.beginGesture}
       />
 
       {/* What just happened, for screen readers (drops, keyboard edits). */}
@@ -1415,10 +1499,10 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
               const held: HeldChord = { id: clip.id, chord: clip.chord, existing: true, grabOffset, groupIds: group, copyIds }
               beginDrag(held, e)
             }}
-            onResizeStart={track.beginGesture}
-            onResize={(id, edge, ticks) =>
-              track.updateGesture(withClips((c) => resizeClip(c, id, edge, ticks, totalTicks)))
-            }
+            onResizeStart={startResize}
+            onResize={resizeTo}
+            onMarquee={(ids) => select({ ids, anchor: ids[0] ?? null })}
+            onSpaceMenu={(ticks, x, y) => setSpaceMenu({ ticks, x, y })}
             onMenu={openChordMenu}
             onRemove={(id) => {
               // The × on a selected clip removes the whole selection.
@@ -1454,51 +1538,6 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
           className="voicing-panel"
           actions={
             <>
-              <span className="voicing-scope" title="The buttons below change these chords">
-                {voicingScope}
-              </span>
-              <span className="octave" role="group" aria-label="Inversion">
-                <span className="muted">Inversion</span>
-                <button
-                  className="small"
-                  onClick={() => invertChords(-1)}
-                  disabled={!canInvertAll(-1)}
-                  aria-label="Inversion lower"
-                  title="One inversion lower (↓)"
-                >
-                  <ArrowIcon dir="down" /> Lower
-                </button>
-                <button
-                  className="small"
-                  onClick={() => invertChords(1)}
-                  disabled={!canInvertAll(1)}
-                  aria-label="Inversion higher"
-                  title="One inversion higher (↑)"
-                >
-                  Higher <ArrowIcon dir="up" />
-                </button>
-              </span>
-              <span className="octave" role="group" aria-label="Octave">
-                <span className="muted">Octave</span>
-                <button
-                  className="small arrow"
-                  onClick={() => shiftOctaves(-1)}
-                  disabled={!octaveShifted(-1)}
-                  aria-label="Octave down"
-                  title="Down an octave (Shift+↓)"
-                >
-                  <ArrowIcon dir="down" />
-                </button>
-                <button
-                  className="small arrow"
-                  onClick={() => shiftOctaves(1)}
-                  disabled={!octaveShifted(1)}
-                  aria-label="Octave up"
-                  title="Up an octave (Shift+↑)"
-                >
-                  <ArrowIcon dir="up" />
-                </button>
-              </span>
               <button
                 className="small"
                 onClick={smoothen}
@@ -1591,6 +1630,10 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
 
       {blockMenuAt && selectedBlocks.length > 0 && (
         <ChordMenu x={blockMenuAt.x} y={blockMenuAt.y} title={blockMenuTitle} groups={blockMenuGroups()} onClose={() => setBlockMenuAt(null)} />
+      )}
+
+      {spaceMenu && (
+        <ChordMenu x={spaceMenu.x} y={spaceMenu.y} title="Empty space" groups={spaceMenuGroups(spaceMenu.ticks)} onClose={() => setSpaceMenu(null)} />
       )}
 
       {menuAt && selectedClips.length > 0 && (

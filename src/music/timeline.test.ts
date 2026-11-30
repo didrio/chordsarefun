@@ -28,7 +28,7 @@ import {
   type HeldChord,
 } from './timeline'
 import type { Chord } from './chord'
-import { addEmptyClip, addNextEmptyClip, emptyClipSpan } from './timeline'
+import { addEmptyClip, addNextEmptyClip, emptyClipSpan, fillSpace, resizeClips, scaleClips } from './timeline'
 
 const BAR = TICKS_PER_BAR
 const BEAT = TICKS_PER_BEAT
@@ -84,6 +84,136 @@ describe('resizeClip', () => {
   it('never makes a clip shorter than the minimum', () => {
     const out = resizeClip(fourBars(), 'C', 'end', 0, TOTAL)
     expect(out[0].length).toBe(MIN_CLIP_TICKS)
+  })
+})
+
+describe('resizeClips (several chords at once)', () => {
+  it('moves the same edge of every selected chord by the same amount, trimming the others', () => {
+    const out = resizeClips(fourBars(), ['C', 'Am'], 'end', BEAT, TOTAL)
+    expect(layout(out)).toEqual([
+      ['C', 0, BAR + BEAT],
+      ['G', BAR + BEAT, 3 * BEAT],
+      ['Am', 2 * BAR, BAR + BEAT],
+      ['F', 3 * BAR + BEAT, 3 * BEAT],
+    ])
+  })
+
+  it('pushes a selected neighbor instead of trimming it, and stops at the track end', () => {
+    const clips = [clip('C', 0, BAR), clip('G', BAR, BAR)]
+    expect(layout(resizeClips(clips, ['C', 'G'], 'end', BEAT, TOTAL))).toEqual([
+      ['C', 0, BAR + BEAT],
+      ['G', BAR + BEAT, BAR + BEAT],
+    ])
+    // Four touching bars can't grow: the last one is already at the end.
+    expect(layout(resizeClips(fourBars(), ['C', 'G', 'Am', 'F'], 'end', BEAT, TOTAL))).toEqual(layout(fourBars()))
+    // Cut short to what fits: G and F can each grow by half a bar (F ends at the track end).
+    const half = resizeClips([clip('C', 0, BAR), clip('G', BAR, BAR), clip('F', 3 * BAR, BAR / 2)], ['G', 'F'], 'end', BAR, TOTAL)
+    expect(layout(half)).toEqual([
+      ['C', 0, BAR],
+      ['G', BAR, BAR + BAR / 2],
+      ['F', 3 * BAR, BAR],
+    ])
+  })
+
+  it('shrinks every one, leaving gaps, never under the minimum', () => {
+    const out = resizeClips(fourBars(), ['C', 'G'], 'end', -BAR * 2, TOTAL)
+    expect(layout(out).slice(0, 3)).toEqual([
+      ['C', 0, MIN_CLIP_TICKS],
+      ['G', BAR, MIN_CLIP_TICKS],
+      ['Am', 2 * BAR, BAR],
+    ])
+  })
+
+  it('moves start edges too (left grows, trimming the chord before), clamped at 0', () => {
+    const out = resizeClips(fourBars(), ['G', 'F'], 'start', -BEAT, TOTAL)
+    expect(layout(out)).toEqual([
+      ['C', 0, BAR - BEAT],
+      ['G', BAR - BEAT, BAR + BEAT],
+      ['Am', 2 * BAR, BAR - BEAT],
+      ['F', 3 * BAR - BEAT, BAR + BEAT],
+    ])
+    expect(layout(resizeClips(fourBars(), ['C', 'G'], 'start', -BEAT, TOTAL))).toEqual(layout(fourBars()))
+  })
+})
+
+describe('fillSpace', () => {
+  const gappy = () => [clip('C', BAR, BAR), clip('F', 3 * BAR, BAR / 2)]
+
+  it('stretches the chord before the gap to the next chord (or the track end)', () => {
+    expect(fillSpace(gappy(), 2 * BAR + BEAT, TOTAL)).toEqual({ id: 'C', clips: [clip('C', BAR, 2 * BAR), gappy()[1]] })
+    expect(layout(fillSpace(gappy(), TOTAL - 1, TOTAL)!.clips)).toEqual([
+      ['C', BAR, BAR],
+      ['F', 3 * BAR, BAR],
+    ])
+  })
+
+  it('with nothing before the gap, stretches the chord after it back to the start', () => {
+    const out = fillSpace(gappy(), BEAT, TOTAL)
+    expect(out?.id).toBe('C')
+    expect(layout(out!.clips)[0]).toEqual(['C', 0, 2 * BAR])
+  })
+
+  it('does nothing on a chord or an empty track', () => {
+    expect(fillSpace(gappy(), BAR + 1, TOTAL)).toBeNull()
+    expect(fillSpace([], BAR, TOTAL)).toBeNull()
+  })
+})
+
+describe('scaleClips (Double / Half)', () => {
+  const tight = () => [clip('C', 0, BAR / 2), clip('G', BAR / 2, BAR / 2), clip('Am', BAR, BAR / 2), clip('F', 3 * BAR / 2, BAR / 2)]
+
+  it('doubles touching chords and slides the rest along, as if that stretch played at half speed', () => {
+    expect(layout(scaleClips(tight(), ['G', 'Am'], 2, TOTAL)!)).toEqual([
+      ['C', 0, BAR / 2],
+      ['G', BAR / 2, BAR],
+      ['Am', 3 * BAR / 2, BAR],
+      ['F', 5 * BAR / 2, BAR / 2],
+    ])
+  })
+
+  it('halves one chord and pulls the chords after it in (they still touch)', () => {
+    expect(layout(scaleClips(fourBars(), ['G'], 0.5, TOTAL)!)).toEqual([
+      ['C', 0, BAR],
+      ['G', BAR, BAR / 2],
+      ['Am', 3 * BAR / 2, BAR],
+      ['F', 5 * BAR / 2, BAR],
+    ])
+  })
+
+  it('scales the space between selected chords but keeps the rest (and unselected chords) as they are', () => {
+    const clips = [clip('C', 0, BAR / 2), clip('G', BAR, BAR / 2), clip('F', 2 * BAR, BAR / 2), clip('Am', 3 * BAR, BAR / 2)]
+    expect(layout(scaleClips(clips, ['C', 'G'], 2, 2 * TOTAL)!)).toEqual([
+      ['C', 0, BAR],
+      ['G', 2 * BAR, BAR],
+      ['F', 3 * BAR + BAR / 2, BAR / 2],
+      ['Am', 4 * BAR + BAR / 2, BAR / 2],
+    ])
+  })
+
+  it('makes room by closing gaps after the selection, from the end; null if there is none', () => {
+    const clips = [clip('C', 0, BAR), clip('G', BAR, BAR), clip('F', 3 * BAR, BAR / 2)]
+    expect(layout(scaleClips(clips, ['C'], 2, TOTAL)!)).toEqual([
+      ['C', 0, 2 * BAR],
+      ['G', 2 * BAR, BAR],
+      ['F', 3 * BAR + BAR / 2, BAR / 2],
+    ])
+    expect(scaleClips(fourBars(), ['G'], 2, TOTAL)).toBeNull()
+    expect(scaleClips(fourBars(), ['C', 'G', 'Am', 'F'], 2, TOTAL)).toBeNull()
+  })
+
+  it('halves the whole track, and refuses a chord that would get too short', () => {
+    expect(layout(scaleClips(fourBars(), ['C', 'G', 'Am', 'F'], 0.5, TOTAL)!)).toEqual([
+      ['C', 0, BAR / 2],
+      ['G', BAR / 2, BAR / 2],
+      ['Am', BAR, BAR / 2],
+      ['F', 3 * BAR / 2, BAR / 2],
+    ])
+    expect(scaleClips([clip('C', 0, MIN_CLIP_TICKS)], ['C'], 0.5, TOTAL)).toBeNull()
+  })
+
+  it('Double then Half gives the track back when it fit', () => {
+    const doubled = scaleClips(tight(), ['C', 'G', 'Am', 'F'], 2, TOTAL)!
+    expect(layout(scaleClips(doubled, ['C', 'G', 'Am', 'F'], 0.5, TOTAL)!)).toEqual(layout(tight()))
   })
 })
 

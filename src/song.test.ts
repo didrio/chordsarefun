@@ -29,7 +29,10 @@ import {
   removeSection,
   renameSection,
   rescaleSong,
-  sectionHue,
+  sectionColor,
+  SECTION_LABELS,
+  setSectionColor,
+  moveSection,
   sectionKind,
   sectionName,
   sectionTrack,
@@ -41,6 +44,7 @@ import {
   type Song,
 } from './song'
 import { DEFAULT_TRACK, withMusic, type Track } from './track'
+import { colorDistance, GRAY, hueColor, SECTION_SWATCHES } from './color'
 
 const BAR = 1920
 const clip = (id: string, chord: string, bar: number, type = ''): Clip => ({ id, chord: makeChord(chord, type), start: bar * BAR, length: BAR })
@@ -188,7 +192,7 @@ describe('section edits', () => {
   it('adds an empty section with the current one’s instruments and length, numbered when taken', () => {
     const song = twoSections()
     const next = addSection(song, 'v', 'Verse', 'chorus')
-    expect(next.sections.at(-1)).toEqual({ id: 'v', name: 'Verse', clips: [], bars: 4, groove: funk })
+    expect(next.sections.at(-1)).toEqual({ id: 'v', name: 'Verse', clips: [], bars: 4, groove: funk, color: hueColor(215) })
     expect(addSection(next, 'v2', 'Verse', MAIN_SECTION).sections.at(-1)).toMatchObject({ name: 'Verse 2', groove: song.sections[0].groove })
   })
 
@@ -201,7 +205,7 @@ describe('section edits', () => {
     expect(renameSection(song, 'gone', 'X')).toBe(song)
   })
 
-  it('makes a new section from one: a numbered copy right after it', () => {
+  it('duplicates a section: a numbered copy right after it', () => {
     const song = addSection(twoSections(), 'v', 'Verse', MAIN_SECTION)
     const next = copySection(song, 'chorus', 'chorus2')
     expect(next.sections.map(sectionName)).toEqual(['Progression', 'Chorus', 'Chorus 2', 'Verse'])
@@ -225,8 +229,62 @@ describe('section edits', () => {
     expect(sectionKind('My bit')).toBeNull()
     expect(sectionKind(null)).toBeNull()
     const song = twoSections()
-    expect(sectionHue(song.sections[0])).toBeNull()
-    expect(sectionHue(song.sections[1])).toBe(330)
+    expect(sectionColor(song.sections[0])).toBeNull()
+    expect(sectionColor(song.sections[1])).toBe(hueColor(330))
+    // Sections from before T35 have no color of their own: their kind's.
+    const { color: _c, ...old } = song.sections[1]
+    expect(sectionColor({ ...old, name: 'Chorus 2' })).toBe(hueColor(330))
+  })
+})
+
+describe('section colors (T35)', () => {
+  it('a new section takes its kind’s color unless one like it is taken', () => {
+    const song = twoSections()
+    const verse = addSection(song, 'v', 'Verse', MAIN_SECTION)
+    expect(sectionColor(verse.sections[2])).toBe(hueColor(215))
+    const chorus2 = addSection(song, 'c2', 'Chorus', MAIN_SECTION)
+    expect(sectionColor(chorus2.sections[2])).not.toBe(hueColor(330))
+  })
+
+  it('duplicates and a dozen or so sections all look different', () => {
+    let song = twoSections()
+    for (let i = 0; i < 12; i++) song = i % 2 ? copySection(song, 'chorus', `copy${i}`) : addSection(song, `s${i}`, 'Section', MAIN_SECTION)
+    const colors = song.sections.map((s) => sectionColor(s) ?? GRAY)
+    expect(song.sections).toHaveLength(14)
+    for (let i = 0; i < colors.length; i++) {
+      for (let j = i + 1; j < colors.length; j++) expect(colorDistance(colors[i], colors[j])).toBeGreaterThan(0.04)
+    }
+  })
+
+  it('every kind’s color is one of the swatches', () => {
+    for (const l of SECTION_LABELS) expect(SECTION_SWATCHES.map((s) => s.color)).toContain(hueColor(l.hue))
+  })
+
+  it('can be changed; only real "#rrggbb" colors are kept', () => {
+    const song = twoSections()
+    const red = setSectionColor(song, 'chorus', '#FF0000')
+    expect(sectionColor(red.sections[1])).toBe('#ff0000')
+    expect(setSectionColor(red, 'chorus', '#ff0000')).toBe(red)
+    expect(setSectionColor(song, 'chorus', 'red; background: url(x)')).toBe(song)
+    expect(isSong({ ...song, sections: [{ ...song.sections[0], color: 'url(x)' }] })).toBe(false)
+  })
+})
+
+describe('moveSection (dragging a chip)', () => {
+  const three = () => addSection(twoSections(), 'v', 'Verse', MAIN_SECTION)
+  const ids = (s: Song) => s.sections.map((x) => x.id)
+
+  it('moves a chip to a gap, counted before it is lifted out', () => {
+    expect(ids(moveSection(three(), 'v', 0))).toEqual(['v', MAIN_SECTION, 'chorus'])
+    expect(ids(moveSection(three(), MAIN_SECTION, 3))).toEqual(['chorus', 'v', MAIN_SECTION])
+    expect(ids(moveSection(three(), MAIN_SECTION, 2))).toEqual(['chorus', MAIN_SECTION, 'v'])
+  })
+
+  it('the same place is the same song, and the arrangement never changes', () => {
+    const song = { ...three(), arrangement: [{ id: 'b', section: 'chorus' }] }
+    expect(moveSection(song, 'chorus', 1)).toBe(song)
+    expect(moveSection(song, 'chorus', 2)).toBe(song)
+    expect(moveSection(song, 'chorus', 0).arrangement).toBe(song.arrangement)
   })
 })
 

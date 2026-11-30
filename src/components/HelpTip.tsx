@@ -20,9 +20,11 @@ const KEYS: { title: string; rows: [string, string][] }[] = [
       ['Shift + click', 'Select everything from the last chord to this one'],
       ['⌘ / Ctrl + click', 'Add or remove one chord from the selection'],
       ['⌘ / Ctrl + A', 'Select all chords'],
+      ['Drag across empty space', 'Select every chord it touches (Shift or ⌘ / Ctrl adds to the selection)'],
       ['Tab · ← → · Enter', 'From the keyboard: Tab to the chords (or the song), ← → to move, Enter to select'],
       ['Shift + F10', 'Actions on the focused chord or part (the menu)'],
-      ['Right-click · ⋯', 'Actions on a chord: ideas, inversion, octave, duplicate, clear, delete'],
+      ['Right-click · ⋯', 'Actions on a chord: ideas, inversion, octave, double or half length, duplicate, clear, delete'],
+      ['Right-click empty space', 'Fill space: stretch the chord before it (or after it) over the gap'],
       ['Esc', 'Deselect'],
     ],
   },
@@ -88,8 +90,8 @@ export function HelpTip() {
             Clicking an idea uses it and plays it between its neighbors; undo puts the old one back.
           </li>
           <li>
-            <b>Arrange.</b> Drag chords to move them (the preview tells you what will happen), drag an edge to resize,
-            hold {COPY_KEY} to copy.
+            <b>Arrange.</b> Drag chords to move them (the preview tells you what will happen), drag an edge to resize
+            (with several selected, they all stretch), hold {COPY_KEY} to copy.
           </li>
           <li>
             <b>Choose Instruments</b> for the chords, bass and drums (the Instruments bar under the track), then press Play. Tempo, time signature, length,
@@ -97,8 +99,9 @@ export function HelpTip() {
           </li>
           <li>
             <b>Make a song.</b> <b>+ Section</b> adds a verse, a chorus…, each with its own chords, length and
-            instruments (the key and tempo are shared). Open <b>Song</b> and drag sections onto it in the order they
-            play; repeats are the same music. <b>▶ Song</b> plays it all.
+            instruments (the key and tempo are shared). Drag a section along the others to reorder them; its ▾ duplicates
+            it or changes its color. Open <b>Song</b> and drag sections onto it in the order they play; repeats are the
+            same music. <b>▶ Song</b> plays it all.
           </li>
           <li>
             <b>Keep it.</b> Everything saves as you go. The session name at the top opens all your sessions (folders,

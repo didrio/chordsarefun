@@ -218,11 +218,11 @@ colors, fit dots and plain-language reasons, always relative to Home.
   the Bass part is off; empty clips show nothing), out-of-key notes striped, lines from each note to the nearest note of
   the next chord. Individual notes are edited only in the inspector; the Voicing buttons
   adjust **whole chords**:
-  - The controls sit in the Voicing panel's **header bar, so they work while it's collapsed**, after a scope label
-    in words ("All 4 chords" / "Cm" / "2 selected chords", `voicingScope`): **Inversion [↓ Lower] [Higher ↑]**,
-    **Octave [↓] [↑]** (keys ↓/↑ and Shift+↓/↑, `shiftOctave` = inversion ± note count; tooltips carry the keys), then
-    Smooth voicing. They act on the selection, or every chord when nothing is selected; they
-    move together (if any can't, none do). Clips have no buttons of their own.
+  - The Voicing panel's **header bar holds only Smooth voicing** (it works while collapsed); the rest of the bar is
+    the collapse button, right up to it (T35: the owner removed the Inversion/Octave buttons and the scope label).
+    Inversion and octave live in the chord menu and on the keys: ↓/↑ and Shift+↓/↑ (`shiftOctave` = inversion ±
+    note count) act on the selection, or every chord when nothing is selected; they move together (if any can't,
+    none do; announced with `voicingScope`). Clips have no buttons of their own.
   - "Smooth voicing" picks inversions so chords move least (`smoothVoicing`): the
     selection if 2+ clips are selected, else the whole track.
   - The lane fits the notes: 3 empty rows above the highest and below the lowest note.
@@ -313,6 +313,9 @@ colors, fit dots and plain-language reasons, always relative to Home.
   playhead: opening a chord to work on it shouldn't jump the song.
 - Shift+click: range from the anchor (last plain/⌘-clicked clip) to the clicked one.
 - ⌘/Ctrl+click: toggle one clip. ⌘A/Ctrl+A: select all. Esc: deselect.
+- **Marquee** (T35): pressing on empty track space moves the playhead there (as before); dragging from it (past 4px)
+  draws a band across the track and selects every chord it touches, live (Shift or ⌘/Ctrl: added to the selection).
+  The track captures the pointer; double-click still adds a spot.
 - Clicking anywhere non-interactive (anything but clips, controls, panels, the ruler)
   deselects. Ctrl+click's context menu is suppressed on clips.
 - Delete/Backspace, or the × on any selected clip, removes all selected clips (× on
@@ -324,7 +327,11 @@ colors, fit dots and plain-language reasons, always relative to Home.
   selection; its title names it ("Cm", "3 chords"). Disabled rows say why in their tooltip. Esc, a click outside
   or the window resizing closes it (Esc doesn't also deselect; the app's shortcuts are off while it's open; it's
   in `KEEPS_SELECTION`). On a Mac, Ctrl+click still toggles the selection (`menuOnContext` ignores the
-  contextmenu event it fires). `ChordMenu` is presentational (the app builds the rows in `chordMenuGroups`), so the
+  contextmenu event it fires). T35 added **Double length / Half length** (`scaleClips`, see Resizing) after the
+  octave rows, disabled with the reason when there's no room or a chord would get too short.
+- **Right-click on empty track space** (T35) opens the same menu titled "Empty space" with **Fill space**
+  (`fillSpace`): the chord before the gap stretches to the next chord (or the track end); with none before it, the
+  chord after it stretches back to the gap's start; disabled with no chords. More rows can join it later. `ChordMenu` is presentational (the app builds the rows in `chordMenuGroups`), so the
   chord details can open the same menu. The ideas themselves are not in the menu: menus close after one pick,
   and trying ideas one after another is the core loop.
 
@@ -375,6 +382,18 @@ width, independent of the grid):
 Drag a clip's edge. Neighbors in the direction of travel are trimmed; once at minimum
 length (1/32 note) they're pushed; nothing leaves the track. A whole resize drag is
 one undo step.
+
+- **Several selected** (T35, `resizeClips`): dragging an edge of one of them moves that edge of every selected chord
+  by the same amount (the grabbed one snaps; computed from the clips as they were when the drag began). A selected
+  chord that's reached is pushed (it's being resized too); others are trimmed then pushed, as above. The shortest
+  stops at the minimum; growth is cut short so nothing leaves the track. Grabbing an unselected chord's edge
+  resizes it alone (and selects it).
+- **Double / Half length** (T35, `scaleClips`, chord menu): as if that stretch of the progression played at half or
+  double speed. Each selected chord's length is scaled, and so is the space *between two selected* chords; every
+  chord after them slides by the difference, keeping its gaps, so chords that touched still touch (halving one
+  chord pulls the rest in). Chords before never move. If the end runs past the track, gaps after the selection
+  close up from the end; still too long, or a halved chord under the minimum: not allowed (the row is disabled).
+  The track never gets longer (fixed length).
 
 ### Duplicate and nudge from the keyboard (T3)
 
@@ -828,14 +847,23 @@ as intended). Playhead and play state are not saved.
     lone unnamed one), then **+ Section ▾** (the labels with what each is for and the name it'll get, "Verse 2";
     Other… adds "Section" and starts renaming it). Clicking a chip edits that section (selection and chord details
     start fresh; playback keeps going with it). A chip's ▾ or right-click opens `ChordMenu`: Rename (inline),
-    Make a new section from this (an independent numbered copy right after it, opened), Delete section (undoable;
-    never the last one; its blocks go too). The chips scroll sideways when they don't fit, keeping the edited one
-    in view (only the row scrolls, never the page). Chips drag onto the song timeline.
+    **Duplicate** (T35, was "Make a new section from this": an independent numbered copy right after it, opened),
+    **Color…** (`ColorMenu.tsx`: 12 swatches, the section kinds' colors among them, plus "Custom…", the browser's
+    color picker, whose drag is one undo step via a gesture), Delete section (undoable; never the last one; its
+    blocks go too). The chips scroll sideways when they don't fit, keeping the edited one in view (only the row
+    scrolls, never the page). Chips drag onto the song timeline, or **along the chips row to reorder them**
+    (T35, `moveSection`, `useBlockDrag`'s `chipGap`: an accent line inside the chip marks the spot, the label says
+    "Move Chorus before Verse"; one undo step; the arrangement doesn't change).
+  - **Section colors** (T35, `color.ts`): a section stores its color (`Section.color`, "#rrggbb", validated strictly
+    since it goes into CSS and links carry it). A new section (+ Section, Duplicate, a block's "Make a new section
+    from this") gets `distinctColor`: its kind's color (Chorus pink) if nothing near it is taken, else the swatch or
+    in-between hue farthest from every other section's color in OKLab, so a dozen or so all look different.
+    Sections from before T35 have none and use their kind's color, or gray (`sectionColor`). Renaming keeps the
+    color.
   - **The timeline** (no panel around it) runs the full width; the notes lane lines up with it.
   - Three panels under the track (`Panel.tsx`), Voicing, Instruments and the chord details:
-    - **Voicing** (collapsible, closed by default, saved per session as `moreOpen`): the **header bar** holds the
-      scope label, Inversion [↓ Lower] [Higher ↑], Octave [↓] [↑] and Smooth voicing, usable while collapsed (the
-      bar wraps onto a second line when the window is too narrow). Expanded: a one-line legend (what the lines
+    - **Voicing** (collapsible, closed by default, saved per session as `moreOpen`): the **header bar** holds
+      Smooth voicing, usable while collapsed; the title button fills the bar up to it. Expanded: a one-line legend (what the lines
       mean, "click a chord's notes to select it"), then the notes lane, lined up with the track above (the
       lane runs to the panel's left edge, like the track; `--side` is the right column).
     - **Instruments** (collapsible, closed by default, `instrumentsOpen`; see Instruments above), directly
@@ -1071,6 +1099,11 @@ These were discussed and chosen deliberately; don't "fix" them without asking.
 - **Standalone everywhere, with a welcome for the iPhone catch** (owner's call, T33, reversing T30's `display:
   browser`): the alternative, `minimal-ui` (installable on computers and Android, a Safari bookmark on iPhone),
   couldn't be checked without a device and isn't an app on iPhone.
+- **Double/Half ripple the chords after them, and never grow the track** (T35): "as if that stretch played at a
+  different speed" keeps touching chords touching; growing the section's length instead would break the
+  fixed-length model, so a Double that doesn't fit is disabled with the reason.
+- **A section's color is fixed when it's made** (T35), not derived from its name or position: renaming or
+  reordering never repaints it, and duplicates can differ from the original.
 - **The saved history stores each section once** (owner's call in T23): plain copies would let one big song fill the
   browser's storage, and full storage silently stops saving.
 
@@ -1094,7 +1127,8 @@ them up.
 - `src/music/` (framework-free)
   - `timeline.ts`: track model and **all editing rules** as pure functions
     `(clips, ...) => clips`: resize, insert, reorder, drop planning (single and group),
-    duplicate (`planDuplicate`), nudge (`nudgeClips`), add/replace/remove, fit/rescale; time signatures (`sigBarTicks`, `sigBeatTicks`),
+    duplicate (`planDuplicate`), nudge (`nudgeClips`), group resize (`resizeClips`), `fillSpace`, Double/Half
+    (`scaleClips`), add/replace/remove, fit/rescale; time signatures (`sigBarTicks`, `sigBeatTicks`),
     grids (`gridStep`, `snap`, `stepGrid`), `playbackEnd`, `metronomeClicks`, `chordTimes` (a track's chords in
     seconds, for hearing a session).
     Clips treat their chord as opaque; `planGroupDrop` is an internal helper of `planDrop`.
@@ -1141,6 +1175,7 @@ them up.
   `removeBlocks`, `forkBlock`, `blockGap`, `stepGap`) and `formatDuration`.
 - `src/track.ts`: the `Track` type (one section seen with the song's settings: chords, key, meter, groove, BPM;
   tempo bounds), defaults, validation, migration of stored tracks, `withMusic`.
+- `src/color.ts`: section colors (`distinctColor`, `SECTION_SWATCHES`, `colorDistance` in OKLab, `isHexColor`).
 - `src/names.ts`: `uniqueName` ("Verse 2", "Untitled session 3"), `exportFileName` ("My song - Bass.wav").
 - `src/download.ts`: `downloadFile` (save bytes as a file: backups, MIDI, WAV).
 - `src/history.ts`: undo/redo (pure transitions + `useHistory`, optionally persisted, with `encode`/`decode`).
@@ -1173,7 +1208,8 @@ them up.
     `section.details-panel` (no X).
   - `Modal.tsx`: the modal window both browsers use (portal, backdrop, Esc, Tab kept inside, focus taken
     back; the app's shortcuts are off while a `.modal-backdrop` exists).
-  - `ChordMenu.tsx`: the right-click / ⋯ menu of actions on chords (rows come from `App`), reused for sections.
+  - `ChordMenu.tsx`: the right-click / ⋯ menu of actions on chords (rows come from `App`), reused for sections and
+    empty track space. `ColorMenu.tsx`: a section's color (same frame).
   - `SectionBar.tsx`: the section chips and "+ Section" (see Visual design); `tint.ts` their color.
   - `SongPanel.tsx` (the Song panel and song timeline) + `useBlockDrag.ts` (see The song timeline).
   - `ChordInspector.tsx`, `NotesLane.tsx`, `ProgressionBrowser.tsx` (the progression window),
