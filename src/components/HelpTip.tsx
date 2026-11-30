@@ -1,145 +1,173 @@
+import { useRef, useState } from 'react'
 import { COPY_KEY, FREE_KEY, NUDGE_KEY } from '../platform'
 import { install, installHint, isAppleMobile, isInstalled, usePwa } from '../pwa'
+import { HelpIcon } from './Icons'
+import { Modal } from './Modal'
 
 /** [what you do, what happens] rows, grouped. Keep in sync with shortcuts.ts and AGENTS.md. */
 const KEYS: { title: string; rows: [string, string][] }[] = [
   {
     title: 'Play',
     rows: [
-      ['Space', 'Play / pause (the section, or the song if ▶ Song played last)'],
-      ['Shift + Space', 'Stop and go back to the start'],
-      ['L', 'Loop on / off'],
-      ['M', 'Metronome on / off'],
-      ['← →', 'Move the playhead one grid step (or the previous / next chord, if one is selected)'],
+      ['Space', 'Play / pause the timeline'],
+      ['Shift + Space', 'Stop and go back to the start (or loop start)'],
+      ['L · M', 'Loop on / off · Metronome on / off'],
+      ['Shift + drag ruler', 'Set a loop bracket over any bar range'],
+      ['← →', 'Move the playhead one grid step (or step to the previous / next chord)'],
     ],
   },
   {
     title: 'Select',
     rows: [
-      ['Click', 'Select a chord and open its details'],
+      ['Click', 'Select a chord and open it in the dock below'],
+      ['Double-click chord name', 'Type any chord right in place (Am7, C E G, bVII)'],
       ['Shift + click', 'Select everything from the last chord to this one'],
       ['⌘ / Ctrl + click', 'Add or remove one chord from the selection'],
       ['⌘ / Ctrl + A', 'Select all chords'],
       ['Drag across empty space', 'Select every chord it touches (Shift or ⌘ / Ctrl adds to the selection)'],
-      ['Tab · ← → · Enter', 'From the keyboard: Tab to the chords (or the song), ← → to move, Enter to select'],
-      ['Shift + F10', 'Actions on the focused chord or part (the menu)'],
-      ['Right-click · ⋯', 'Actions on a chord: ideas, inversion, octave, double or half length, duplicate, clear, delete'],
-      ['Right-click empty space', 'Fill space: stretch the chord before it (or after it) over the gap'],
+      ['Tab · ← → · Enter', 'From the keyboard: Tab to the track, ← → to move, Enter to select'],
+      ['Shift + F10', 'Actions menu on the focused chord or part'],
+      ['Right-click · ⋯', 'Chord actions: ideas, variations, inversion, octave, double/half length, duplicate, clear, delete'],
+      ['Right-click empty space', 'Extend previous chord over the gap, or add a blank spot there'],
       ['Esc', 'Deselect'],
     ],
   },
   {
-    title: 'Edit',
+    title: 'Edit & Voicing',
     rows: [
       ['Delete / Backspace', 'Remove the selected chords'],
-      ['⌘ / Ctrl + D', 'Duplicate the selected chords (the copy goes right after them)'],
+      ['⌘ / Ctrl + D', 'Duplicate the selected chords right after them'],
       [`${NUDGE_KEY} + ← →`, 'Move the selected chords one grid step (into empty space only)'],
-      ['↑ ↓', 'Next / previous inversion (selected chords, or all)'],
+      ['↑ ↓ · Drag Voicing ↕', 'Next / previous inversion (selected chords, or all)'],
       ['Shift + ↑ ↓', 'Octave up / down (selected chords, or all)'],
-      ['⌘ / Ctrl + Z', 'Undo'],
-      ['⇧⌘Z / Ctrl + Y', 'Redo'],
+      ['⌘ / Ctrl + Z · ⇧⌘Z', 'Undo · Redo'],
     ],
   },
   {
-    title: 'Song (with parts of the song selected)',
+    title: 'Groups & Tracks',
     rows: [
-      ['Click', 'Select a part and edit its section'],
-      ['⌘ / Ctrl + D', 'Play it again right after (the same music)'],
-      ['Delete / Backspace', 'Take it out of the song (the section stays)'],
-      ['← →', 'Previous / next part'],
-      [`${NUDGE_KEY} + ← →`, 'Move it one place earlier / later'],
-      ['Right-click · ⋯', 'Edit this section, duplicate, make a new section from it, remove'],
+      ['Drag timeline → Right-click', 'Highlight any chords and/or empty space, then Create group (Verse, Chorus, Bridge…)'],
+      ['Drag group header', 'Move the group and all chords inside it (hold copy key to duplicate independently)'],
+      ['Double-click group header', 'Loop just that group on the ruler'],
+      ['Zoom bar · ⌘/Ctrl + wheel', 'Drag overview edges to zoom in/out, drag middle to pan across the full song'],
+      ['Bass & Drums toggle', 'Reveal separate Bass and Drums clip lanes to arrange beats, basslines & dropouts'],
     ],
   },
   {
     title: 'While dragging',
     rows: [
       [COPY_KEY, 'Copy instead of move'],
-      [FREE_KEY, 'Ignore the grid (also when resizing or moving the playhead)'],
+      [FREE_KEY, 'Ignore the grid (also when resizing or scrubbing)'],
       ['Esc', 'Cancel the drag'],
     ],
   },
 ]
 
 /**
- * The little (i) next to the logo: hover or focus it for how the app works and every
- * shortcut. Pure CSS (no state), so it can't get stuck open.
+ * The (?) help button in the top bar: opens a clean, scrollable modal with how it works and
+ * every shortcut. Dismisses cleanly with Esc, backdrop click, or ×.
  */
 export function HelpTip() {
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const close = () => {
+    setOpen(false)
+    triggerRef.current?.focus()
+  }
+
   return (
-    <span className="help">
-      <button className="help-icon" aria-label="How it works and keyboard shortcuts" aria-describedby="help-tip">
-        i
+    <>
+      <button
+        ref={triggerRef}
+        className="icon ghost help-trigger"
+        aria-label="How it works and keyboard shortcuts"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="How it works & shortcuts"
+        onClick={() => setOpen(true)}
+      >
+        <HelpIcon />
       </button>
-      <div className="help-tip" id="help-tip" role="tooltip">
-        <h2 className="help-brand">chords are fun</h2>
-        <div>
-        <h2>How it works</h2>
-        <ol>
-          <li>
-            <b>Pick a Key</b> (the song button, top right): a home note and a mood. Chords are colored by how well they fit it, and
-            anything outside it is explained, never forbidden.
-          </li>
-          <li>
-            <b>Add chords.</b> Start from a <b>Progression</b> (the dice picks one for you), or press <b>Add chord</b> (or
-            double-click empty space on the track) to add a spot and pick one of its ideas.
-          </li>
-          <li>
-            <b>Click a chord</b> to see what could go there instead (<b>Ideas</b>), other kinds of the same chord
-            (<b>Variations</b>), or its notes, inversion and bass note (<b>Notes</b>). Or type any chord you like.
-            Clicking an idea uses it and plays it between its neighbors; undo puts the old one back.
-          </li>
-          <li>
-            <b>Arrange.</b> Drag chords to move them (the preview tells you what will happen), drag an edge to resize
-            (with several selected, they all stretch), hold {COPY_KEY} to copy.
-          </li>
-          <li>
-            <b>Choose Instruments</b> for the chords, bass and drums (the Instruments bar under the track), then press Play. Tempo, time signature, length,
-            grid and the metronome are in the same song button as the key.
-          </li>
-          <li>
-            <b>Make a song.</b> <b>+ Section</b> adds a verse, a chorus…, each with its own chords, length and
-            instruments (the key and tempo are shared). Drag a section along the others to reorder them; its ▾ duplicates
-            it or changes its color. Open <b>Song</b> and drag sections onto it in the order they play; repeats are the
-            same music. <b>▶ Song</b> plays it all.
-          </li>
-          <li>
-            <b>Keep it.</b> Everything saves as you go. The session name at the top opens all your sessions (folders,
-            favorites, a backup file), and <b>Export</b> takes it into your DAW as audio (WAV) or MIDI.
-          </li>
-          <li>
-            <b>Share it.</b> <b>Share</b> copies a link that holds the song itself: whoever opens it gets their own
-            copy, no account needed.
-          </li>
-        </ol>
-        </div>
-        <div>
-        <h2>Shortcuts</h2>
-        {KEYS.map((g) => (
-          <section key={g.title}>
-            <h3>{g.title}</h3>
-            <dl>
-              {g.rows.map(([k, v]) => (
-                <div key={k + v}>
-                  <dt>{k}</dt>
-                  <dd>{v}</dd>
-                </div>
+      {open && (
+        <Modal className="help-modal" labelledBy="help-modal-title" dialogRef={dialogRef} initialFocus={closeRef} onClose={close}>
+          <header className="help-modal-head">
+            <div className="help-modal-brand">
+              <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="20" height="20" />
+              <h2 id="help-modal-title">chords are fun</h2>
+              <span className="muted">chord progression &amp; songwriting studio</span>
+            </div>
+            <button ref={closeRef} className="session-close" aria-label="Close" title="Close (Esc)" onClick={close}>
+              ×
+            </button>
+          </header>
+          <div className="help-modal-body">
+            <div>
+              <h3>How it works</h3>
+              <ol>
+                <li>
+                  <b>Pick a Key &amp; Tempo</b> in the center bar: a home note and mood. Chords are colored by how they fit,
+                  and anything outside the key is explained in plain words, never forbidden.
+                </li>
+                <li>
+                  <b>Start fast.</b> Load one of the <b>Quick Starters</b>, open <b>Progressions</b> (180+ curated grooves),
+                  roll the <b>Random</b> dice, or press <b>+ Add chord</b> / double-click empty space.
+                </li>
+                <li>
+                  <b>Shape each chord</b> in the dock below: audition <b>Ideas</b> in context, explore <b>Variations</b>,
+                  sculpt notes &amp; slash bass on the <b>Notes &amp; Shape</b> keyboard, or type any chord name, note list,
+                  or numeral.
+                </li>
+                <li>
+                  <b>Voice it.</b> Toggle <b>Voicing</b> to unfold the voice-leading piano roll right beneath your chords.
+                  Drag a chord&apos;s notes up/down to invert live, or click <b>Smooth voicing</b>.
+                </li>
+                <li>
+                  <b>Dial in Instruments</b> on the dock&apos;s <b>Instruments</b> tab (or swap presets right from its tab
+                  pill). Each section keeps its own sounds and groove.
+                </li>
+                <li>
+                  <b>Grow into a song.</b> Click <b>+ Section</b> when you&apos;re ready for a Chorus, Verse, or Bridge.
+                  Toggle <b>Section | Song</b> (or press <b>S</b>) to zoom between one progression and the whole song—one
+                  timeline, one playhead, and <b>Space</b> always plays what you&apos;re looking at.
+                </li>
+                <li>
+                  <b>Save, Export &amp; Share.</b> Everything autosaves to your browser. Click the session name (top left)
+                  for folders, favorites, previews, and backups; <b>Export</b> bounces 24-bit WAV or MIDI; <b>Share</b>{' '}
+                  creates a private song link.
+                </li>
+              </ol>
+            </div>
+            <div>
+              <h3>Shortcuts</h3>
+              {KEYS.map((g) => (
+                <section key={g.title}>
+                  <h4>{g.title}</h4>
+                  <dl>
+                    {g.rows.map(([k, v]) => (
+                      <div key={k + v}>
+                        <dt>{k}</dt>
+                        <dd>{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
               ))}
-            </dl>
-          </section>
-        ))}
-        </div>
-        <p className="help-foot">
-          <InstallLine />
-          <br />
-          Your sessions stay in this browser: no account, no cookies, nothing uploaded. Clearing this site's data
-          deletes them, so back up now and then (sessions window → Back up all sessions).{' '}
-          <a href="./licenses.txt" target="_blank" rel="noreferrer">
-            Open-source licenses
-          </a>
-        </p>
-      </div>
-    </span>
+            </div>
+          </div>
+          <footer className="help-modal-foot">
+            <InstallLine />
+            <br />
+            Your sessions stay in this browser: no account, no cookies, nothing uploaded. Back up now and then (Sessions →
+            Back up all sessions).{' '}
+            <a href="./licenses.txt" target="_blank" rel="noreferrer">
+              Open-source licenses
+            </a>
+          </footer>
+        </Modal>
+      )}
+    </>
   )
 }
 
@@ -163,7 +191,7 @@ function InstallLine() {
     case 'menu':
       return (
         <>
-          Works offline once loaded. To install it like an app: the install icon in Chrome's or Edge's address bar,
+          Works offline once loaded. To install it like an app: the install icon in Chrome&apos;s or Edge&apos;s address bar,
           or File → Add to Dock in Safari.
         </>
       )

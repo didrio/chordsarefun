@@ -64,9 +64,11 @@ describe('offline and updates', () => {
     await page.reload()
     await page.waitForSelector('.track')
     expect(await buildOf(page)).toBe('one')
-    // Not installed: no welcome, and the help popover says how to install.
+    // Not installed: no welcome, and the help modal says how to install.
     expect(await page.locator('.welcome-window').count()).toBe(0)
-    expect(await page.locator('.help-foot').textContent()).toContain('Works offline')
+    await page.locator('.help-trigger').click()
+    expect(await page.locator('.help-modal-foot').textContent()).toContain('Works offline')
+    await page.keyboard.press('Escape')
   })
 
   it('a deploy reaches the next load, and an open tab offers to reload', async () => {
@@ -100,8 +102,6 @@ describe('offline and updates', () => {
     const page = await installed.newPage()
     await page.goto(url)
     await page.waitForSelector('.welcome-window')
-    expect(await page.locator('.help-foot').textContent()).toContain('this is the installed app')
-
     const track = { past: [], present: { clips: [], bars: 4, tonic: 'C', mode: 'ionian', sig: { beats: 4, unit: 4 } }, future: [] }
     const backup = {
       'chords:v1:sessions': JSON.stringify([{ id: 's1', name: 'Plane song', created: 1, updated: 2 }]),
@@ -114,6 +114,9 @@ describe('offline and updates', () => {
     })
     await page.waitForSelector('.welcome-window', { state: 'detached' })
     expect(await page.locator('.session-trigger').textContent()).toContain('Plane song')
+    await page.locator('.help-trigger').click()
+    expect(await page.locator('.help-modal-foot').textContent()).toContain('this is the installed app')
+    await page.keyboard.press('Escape')
 
     // Only the first launch: storage isn't fresh any more.
     await page.reload()

@@ -70,7 +70,7 @@ export async function openLink(app: App, url: string): Promise<Page> {
   const context = await app.browser.newContext({ viewport: { width: 1280, height: 900 } })
   const page = await context.newPage()
   await page.goto(url)
-  await page.waitForSelector('.track')
+  await page.waitForSelector('.timeline')
   return page
 }
 
@@ -101,6 +101,18 @@ export async function drag(page: Page, from: [number, number], to: [number, numb
   }
   await page.mouse.up()
   if (hold) await page.keyboard.up(hold)
+}
+
+/**
+ * A point on the chord track at `bar` (0 = the start, fractions allowed), in what's on screen.
+ * The track is a wider canvas than the timeline's viewport (it can be zoomed and scrolled), so positions are measured
+ * against the viewport, which starts out showing `visible` bars (4 for a 4-bar song) from bar 1.
+ */
+export async function barPoint(page: Page, bar: number, visible = 4): Promise<[number, number]> {
+  const vp = await page.locator('.daw-viewport').boundingBox()
+  const track = await page.locator('.track').boundingBox()
+  if (!vp || !track) throw new Error('No timeline')
+  return [vp.x + (vp.width * bar) / visible, track.y + track.height / 2]
 }
 
 /** Point inside a clip: `fx` is the fraction of its width, at mid height. */

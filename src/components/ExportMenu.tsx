@@ -12,10 +12,10 @@ export type ExportFormat = 'wav' | 'midi'
 export type ExportChoice = { format: ExportFormat; scope: ExportScope; parts: MidiPart[]; stem: boolean }
 
 type Props = {
-  /** The edited section's instruments. */
+  /** The song's master instruments. */
   groove: GrooveSettings
-  /** The instruments of every block of the song; empty when nothing is arranged (then there's only the section). */
-  songGrooves: GrooveSettings[]
+  /** Optional secondary export scope (e.g. a selected Group name or "Loop range"). */
+  subScopeLabel?: string
   disabled: boolean
   /** An audio render is running: audio can't be started again until it's done or cancelled. */
   rendering: boolean
@@ -26,27 +26,20 @@ const PARTS = Object.keys(PART_LABELS) as MidiPart[]
 
 const isFormat = (v: unknown) => v === 'wav' || v === 'midi'
 
-/**
- * Export what you hear: Audio (WAV, rendered in the browser) or MIDI, each as every part that's
- * on (WAV: mixed into one file; MIDI: one file, a track each, which Ableton splits into tracks)
- * or one part alone (a stem). Once the song has parts arranged, the whole song or just the edited
- * section. The format is remembered for next time.
- */
-export function ExportMenu({ groove, songGrooves, disabled, rendering, onExport }: Props) {
+export function ExportMenu({ groove, subScopeLabel, disabled, rendering, onExport }: Props) {
   const { open, setOpen, rootRef } = useDropdown()
   const [format, setFormat] = usePersistentState<ExportFormat>('exportFormat', 'wav', isFormat)
   const [chosen, setScope] = useState<ExportScope>('song')
-  const hasSong = songGrooves.length > 0
-  const scope: ExportScope = hasSong ? chosen : 'section'
-  const grooves = scope === 'song' ? songGrooves : [groove]
-  const on = PARTS.filter((part) => grooves.some((g) => audible(g[part])))
+  const hasSubScope = Boolean(subScopeLabel)
+  const scope: ExportScope = hasSubScope ? chosen : 'song'
+  const on = PARTS.filter((part) => audible(groove[part]))
   const wav = format === 'wav'
   const busy = wav && rendering
   const pick = (parts: MidiPart[], stem: boolean) => {
     onExport({ format, scope, parts, stem })
     setOpen(false)
   }
-  const offWhy = (part: MidiPart) => `${PART_LABELS[part]} is off${scope === 'song' ? ' in every part of the song' : ''}`
+  const offWhy = (part: MidiPart) => `${PART_LABELS[part]} is off`
   return (
     <div className="dropdown export-menu" ref={rootRef}>
       <button
@@ -72,11 +65,11 @@ export function ExportMenu({ groove, songGrooves, disabled, rendering, onExport 
               </button>
             ))}
           </div>
-          {hasSong && (
+          {hasSubScope && (
             <div className="export-toggle" role="group" aria-label="What to export">
               {(['song', 'section'] as const).map((sc) => (
                 <button key={sc} className="toggle" aria-pressed={sc === scope} onClick={() => setScope(sc)}>
-                  {sc === 'song' ? 'Whole song' : 'This section'}
+                  {sc === 'song' ? 'Whole song' : subScopeLabel}
                 </button>
               ))}
             </div>

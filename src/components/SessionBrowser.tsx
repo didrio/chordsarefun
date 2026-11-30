@@ -130,6 +130,7 @@ export function NameInput({
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault()
+          e.stopPropagation()
           finish(value.trim() || null)
         } else if (e.key === 'Escape') {
           e.preventDefault()
@@ -197,7 +198,7 @@ function SessionBrowser({ sessions: s, onOpen, onNew, onDuplicate, onBackup, onB
     if (!m) return
     onBeforePreview()
     void previewSession(m, {
-      passes: m.segments ? 1 : Infinity,
+      passes: m.isSong ? 1 : Infinity,
       onChord: (at) => setHearing((h) => (h?.id === id ? { ...h, at } : h)),
       onEnd: () => setHearing((h) => (h?.id === id ? null : h)),
     })
@@ -338,7 +339,7 @@ function SessionBrowser({ sessions: s, onOpen, onNew, onDuplicate, onBackup, onB
     const heardMusic = music.get(m.id)
     const names = heardMusic?.names
     // Its chords, or for a song its parts (lit one by one while heard), then key · folder · edited, always on the right.
-    const isSong = !!heardMusic?.segments
+    const isSong = !!heardMusic?.isSong
     const length = heardMusic && isSong ? formatDuration(heardMusic.totalTicks, heardMusic.bpm) : null
     const chords = names ? (
       <span className={isSong ? 'session-chords parts' : 'session-chords'} aria-live="off">

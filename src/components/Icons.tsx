@@ -69,3 +69,31 @@ export function MetronomeIcon() {
     </svg>
   )
 }
+
+/** Piano roll / notes icon for the Voicing toggle. */
+export const VoicingIcon = () => (
+  <Svg>
+    <rect x="2.5" y="4" width="5" height="2.4" rx="1" fill="currentColor" stroke="none" />
+    <rect x="9.5" y="7.8" width="6" height="2.4" rx="1" fill="currentColor" stroke="none" />
+    <rect x="4" y="11.6" width="6.5" height="2.4" rx="1" fill="currentColor" stroke="none" />
+    <path d="M7.5 5.2 9.5 9M10.5 12.8l2-3.5" strokeWidth="1.1" opacity="0.6" />
+  </Svg>
+)
+
+/** Sliders / mixer icon for Instruments. */
+export const SlidersIcon = () => (
+  <Svg>
+    <path d="M4.5 3.5v11M9 3.5v11M13.5 3.5v11" strokeWidth="1.4" opacity="0.6" />
+    <circle cx="4.5" cy="7" r="1.8" fill="currentColor" stroke="none" />
+    <circle cx="9" cy="11.5" r="1.8" fill="currentColor" stroke="none" />
+    <circle cx="13.5" cy="6" r="1.8" fill="currentColor" stroke="none" />
+  </Svg>
+)
+
+/** Clean question mark icon for Help. */
+export const HelpIcon = () => (
+  <Svg>
+    <path d="M6.8 6.8a2.2 2.2 0 1 1 3.5 1.8c-.8.5-1.3 1-1.3 1.9v.5" />
+    <circle cx="9" cy="13.8" r="0.9" fill="currentColor" stroke="none" />
+  </Svg>
+)

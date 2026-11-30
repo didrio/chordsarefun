@@ -3,8 +3,8 @@ import { readHistory, type History, type Persist, type StoredHistory } from './h
 import { uniqueName } from './names'
 import { copyKeys, load, loadRaw, removeKeys, save, saveRaw } from './persist'
 import { DEFAULT_MUSIC, isBpm, type TrackMusic } from './track'
-import { blockSpans, isSong, migrateSong, packSongHistory, sectionName, sectionOf, songSegments, songTicks, unpackSongHistory, type Song } from './song'
-import { chordClips, chordTimes, sigBarTicks } from './music/timeline'
+import { isSong, migrateSong, packSongHistory, songSegments, songTicks, unpackSongHistory, type Song } from './song'
+import { chordClips, chordTimes, TICKS_PER_BEAT } from './music/timeline'
 import { isGrooveSettings, type GrooveSettings } from './music/grooves'
 import { chordName } from './music/chord'
 import type { SessionMusic } from './music/audio'
@@ -33,8 +33,10 @@ export const SESSION_KEYS = [
   'groove2',
   'flavor',
   'moreOpen',
+  'tracksOpen', // Bass & Drums tracks visibility toggle
   'instrumentsOpen',
-  'songOpen', // the Song panel (T24)
+  'songOpen', // legacy Song panel key; kept so old sessions clean up
+  'viewMode', // legacy key; kept so old sessions clean up
   'selection',
   'inspectorTab',
   'inspected',
@@ -129,10 +131,10 @@ export function legacyMusic(prefix: string): TrackMusic {
 }
 
 /**
- * How a session's song (with its undo history) is stored, under its `track` key: each section
- * version saved once (packSongHistory). Sessions from before songs stored a track there; it's
- * read as a song with one unnamed section, and entries from before the groove and tempo
- * joined the track get that session's old values (`legacy`).
+ * How a session's song (with its undo history) is stored, under its `track` key: every distinct chord,
+ * group, lane clip and groove saved once, steps pointing at them (packSongHistory). Older shapes are
+ * migrated: a track from before songs, T23–T35's sectioned songs; entries from before the groove and
+ * tempo joined the track get that session's old values (`legacy`).
  */
 export function songHistory(prefix: string, legacy: TrackMusic = legacyMusic(prefix)): Persist {
   return {
@@ -152,7 +154,7 @@ const readSong = (id: string | null): History<Song> | null => {
 /** True if a stored song (with its history) has any work in it: chords in any section, or anything to undo/redo. */
 export function songHasWork(stored: unknown): boolean {
   const h = readHistory<Song>(stored, { ...songHistory('', DEFAULT_MUSIC), key: '' })
-  return !!h && (h.present.sections.some((s) => s.clips.length > 0) || h.past.length > 0 || h.future.length > 0)
+  return !!h && (h.present.clips.length > 0 || h.present.groups.length > 0 || h.past.length > 0 || h.future.length > 0)
 }
 
 /** True if a stored session has any work in it. */
@@ -161,46 +163,49 @@ export const hasWork = (id: string | null) => songHasWork(load<unknown>(`${sessi
 /** A stored session's key ("C major"), or null if it has no chords (an empty song has no key worth showing). */
 export function sessionKey(id: string): string | null {
   const h = readSong(id)
-  if (!h || !h.present.sections.some((s) => chordClips(s.clips).length > 0)) return null
+  if (!h || chordClips(h.present.clips).length === 0) return null
   return keyName(h.present.tonic, h.present.mode)
 }
 
 /**
  * Everything needed to hear a stored session as its Play button plays it, plus what its row
- * lists, in order; null if there's nothing with chords to hear. A song with parts arranged
- * plays the whole song (`segments`) and lists its sections ("Intro", "Verse", "Chorus", one
- * per block, lit as each one starts). Otherwise it plays the section being edited (or the
- * first with chords if that one is empty), with its instruments and the song's tempo, read
- * the way the workspace reads them, and lists that section's chords.
+ * lists, in order; null if there's nothing with chords to hear. A song with groups lists its
+ * group names and plays through once; a plain progression lists its chords and loops.
  */
 export function sessionMusic(id: string): (SessionMusic & { names: string[] }) | null {
   const h = readSong(id)
   if (!h) return null
   const song = h.present
-  const { sig, bpm } = song
+  if (chordClips(song.clips).length === 0) return null
+  const { sig, bpm, groove, clips, groups } = song
+  const totalTicks = songTicks(song)
   const segments = songSegments(song)
-  if (segments.some((seg) => chordClips(seg.clips).length > 0)) {
+  const sec = (ticks: number) => (ticks / TICKS_PER_BEAT) * (60 / bpm)
+  if (groups.length > 0) {
+    const sorted = [...groups].sort((a, b) => a.start - b.start)
     return {
-      clips: [],
-      totalTicks: songTicks(song),
+      clips,
+      totalTicks,
       sig,
       bpm,
-      groove: segments[0].groove,
+      groove,
       segments,
-      names: blockSpans(song).map((b) => sectionName(sectionOf(song, b.section))),
+      isSong: true,
+      cues: sorted.map((g) => sec(g.start)),
+      names: sorted.map((g) => g.name),
     }
   }
-  const edited = sectionOf(song, load(`${sessionPrefix(id)}section`, '', (v) => typeof v === 'string'))
-  const section = chordClips(edited.clips).length > 0 ? edited : song.sections.find((s) => chordClips(s.clips).length > 0)
-  if (!section) return null
-  const { clips, bars, groove } = section
+  const times = chordTimes(clips, bpm)
   return {
     clips,
-    totalTicks: bars * sigBarTicks(sig),
+    totalTicks,
     sig,
     bpm,
     groove,
-    names: chordTimes(clips, bpm).map((c) => chordName(c.chord)),
+    segments,
+    isSong: false,
+    cues: times.map((c) => c.at),
+    names: times.map((c) => chordName(c.chord)),
   }
 }
 

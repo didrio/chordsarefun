@@ -57,6 +57,8 @@ type Props = {
    * used from a card. `fresh` as in onPreview.
    */
   onHearInContext: (chord: Chord, fresh?: boolean) => void
+  /** Hide the inner tab bar when hosted inside the unified BottomDock tab strip. */
+  hideTabs?: boolean
 }
 
 const WHITE = [0, 2, 4, 5, 7, 9, 11]
@@ -86,7 +88,18 @@ function pitchNames(tonic: string, mode: ModeName): string[] {
  *   tabs:   Ideas for this spot | Variations of the root | Notes
  * The panel keeps one height; the tab content scrolls inside it when long.
  */
-export function ChordInspector({ chord, spot, tab, onTab, onChange, onRestore, onMenu, onPreview, onHearInContext }: Props) {
+export function ChordInspector({
+  chord,
+  spot,
+  tab,
+  onTab,
+  onChange,
+  onRestore,
+  onMenu,
+  onPreview,
+  onHearInContext,
+  hideTabs = false,
+}: Props) {
   const { tonic, mode, next } = spot
   const names = pitchNames(tonic, mode)
   const analysis = chord && analyzeChord(chord, tonic, mode, next ?? spot.loopTo)
@@ -199,22 +212,24 @@ export function ChordInspector({ chord, spot, tab, onTab, onChange, onRestore, o
         </button>
       </div>
 
-      <div className="insp-tabs" role="tablist" aria-label="Chord options">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            className="insp-tab"
-            role="tab"
-            aria-selected={shownTab === t.id}
-            disabled={t.id === 'flavors' && !chord}
-            title={t.title}
-            onClick={() => onTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-        {chord && <span className="insp-context">{spotContext(spot)}</span>}
-      </div>
+      {!hideTabs && (
+        <div className="insp-tabs" role="tablist" aria-label="Chord options">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              className="insp-tab"
+              role="tab"
+              aria-selected={shownTab === t.id}
+              disabled={t.id === 'flavors' && !chord}
+              title={t.title}
+              onClick={() => onTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+          {chord && <span className="insp-context">{spotContext(spot)}</span>}
+        </div>
+      )}
 
       <div className="insp-body" role="tabpanel">
         {shownTab === 'ideas' && (

@@ -1,51 +1,47 @@
 import { Interval } from 'tonal'
 import type { ImportPlan } from './backup'
 import { isNoteName, type Chord } from './music/chord'
-import { BAR_OPTIONS, sigBarTicks, type Clip } from './music/timeline'
+import { MAX_SONG_BARS, sigBarTicks, type Clip } from './music/timeline'
 import { isAutoName, sessionPrefix, uniqueName, type SessionMeta } from './session'
-import { isSong, migrateSong, packSongHistory, type Section, type Song } from './song'
+import { isSong, migrateSong, packSongHistory, type BassClip, type DrumClip, type Group, type Song } from './song'
 
 /**
- * Sharing a song by link (T32). The link carries the song itself, in the URL's hash
- * (`https://chordsarefun.com/#song=…`): the song as JSON, deflated (`CompressionStream`) and
- * base64url. No server: the hash never leaves the browser (it isn't sent with the request), so a
- * link is private to whoever has it, and link previews fetch the bare page (the usual share card).
+ * Sharing a song by link (T32). The link carries the song itself in the URL's hash
+ * (`https://chordsarefun.com/#song=…`): JSON, deflated (`CompressionStream`) and base64url.
  *
- * What's in it: the song (key, tempo, time signature, every section's chords, length and
- * instruments, the arrangement) and the session's name. Not the undo history or view settings.
- * Ids are left out (sections are referenced by index) and made fresh on opening: they're most of
- * the size and say nothing (a 4-section song is ~850 characters without them, ~2,100 with).
- *
- * Versions: `v` is the link format. A newer app reads older links through `migrateSong`, like
- * stored songs; an older app shows a link from a newer one as "too new" (reload to update). Bump
- * SHARE_VERSION when a link made now would be misread by the app as it was before the change.
+ * Versions:
+ *   v1: legacy multi-section format (`sections` + `arrangement`) — still decoded & migrated losslessly!
+ *   v2: unified flat timeline (`clips`, `groups`, `bassClips`, `drumClips`, `bars`, `groove`).
  */
 
-export const SHARE_VERSION = 1
+export const SHARE_VERSION = 2
 
-/** The hash parameter: `#song=<payload>`. */
 const SHARE_KEY = 'song'
-
-/** A link's payload longer than this isn't one of ours (the biggest real songs are a few thousand). */
 const MAX_PAYLOAD = 32_000
-/** Most JSON a link may inflate to: a link is someone else's data, and a tiny one could inflate to gigabytes. */
 const MAX_JSON_BYTES = 1_000_000
 const MAX_SECTIONS = 100
 const MAX_BLOCKS = 1_000
+const MAX_GROUPS = 200
 const MAX_CLIPS = 2_048
-/** Far beyond any voicing the app makes (its range is MIDI 36–88), small enough to never misbehave. */
 const MAX_INVERSION = 64
 const MAX_NAME = 100
-/** Clip times may be fractions after a meter change; allow that much rounding at the edges. */
 const TICK_SLACK = 1
 
-type SharedSection = Omit<Section, 'id' | 'clips'> & { clips: Omit<Clip, 'id'>[] }
-
-/** What a link holds: the song without ids (the arrangement lists section indices). */
 export type SharedSong = {
   v: number
   name: string
-  song: Omit<Song, 'sections' | 'arrangement'> & { sections: SharedSection[]; arrangement: number[] }
+  song: {
+    tonic: string
+    mode: Song['mode']
+    sig: Song['sig']
+    bpm: number
+    bars: number
+    groove: Song['groove']
+    clips: Omit<Clip, 'id'>[]
+    groups: Omit<Group, 'id'>[]
+    bassClips: Omit<BassClip, 'id'>[] | null
+    drumClips: Omit<DrumClip, 'id'>[] | null
+  }
 }
 
 export type ShareProblem = 'invalid' | 'too-new' | 'unsupported'
@@ -54,17 +50,22 @@ export type ShareResult = { ok: true; name: string; song: Song } | { ok: false; 
 
 const INVALID: ShareResult = { ok: false, reason: 'invalid' }
 
-/** The song as a link holds it: ids left out, blocks as section indices. */
+/** The song as a link holds it: ids stripped so links stay short. */
 export function toShared(song: Song, name: string): SharedSong {
-  const index = new Map(song.sections.map((s, i) => [s.id, i]))
-  const { sections, arrangement, ...shared } = song
   return {
     v: SHARE_VERSION,
     name,
     song: {
-      ...shared,
-      sections: sections.map(({ id: _id, clips, ...s }) => ({ ...s, clips: clips.map(({ id: _clip, ...c }) => c) })),
-      arrangement: arrangement.map((b) => index.get(b.section)!),
+      tonic: song.tonic,
+      mode: song.mode,
+      sig: song.sig,
+      bpm: song.bpm,
+      bars: song.bars,
+      groove: song.groove,
+      clips: song.clips.map(({ id: _id, ...c }) => c),
+      groups: song.groups.map(({ id: _id, ...g }) => g),
+      bassClips: song.bassClips ? song.bassClips.map(({ id: _id, ...b }) => b) : null,
+      drumClips: song.drumClips ? song.drumClips.map(({ id: _id, ...d }) => d) : null,
     },
   }
 }
@@ -72,53 +73,68 @@ export function toShared(song: Song, name: string): SharedSong {
 const safeChord = (c: Chord) =>
   Math.abs(c.inversion) <= MAX_INVERSION && [...c.add, ...c.omit].every((ivl) => !Interval.get(ivl).empty)
 
-/**
- * Stricter than `isSong`, for songs from links (someone else's data, maybe hand-made): what the app
- * itself could have made, so a crafted link can't hang or crash the page (and then every load, since
- * it's saved). Lengths from the length picker; clips in order, inside their section, not overlapping;
- * real intervals and sane inversions; a tonic that's a note; bounded counts. `isSong` stays as it is:
- * tightening it could throw away saved work.
- */
+/** Stricter validation for songs arriving from untrusted share links. */
 export function isSafeSong(song: Song): boolean {
-  if (!isNoteName(song.tonic) || song.sections.length > MAX_SECTIONS || song.arrangement.length > MAX_BLOCKS) return false
-  const bar = sigBarTicks(song.sig)
-  return song.sections.every((s) => {
-    if (!(BAR_OPTIONS as readonly number[]).includes(s.bars) || s.clips.length > MAX_CLIPS) return false
-    const end = s.bars * bar
-    let free = 0
-    return s.clips.every((c) => {
-      const ok =
-        c.start >= free - TICK_SLACK && c.length > 0 && c.start + c.length <= end + TICK_SLACK && (c.chord === null || safeChord(c.chord))
-      free = c.start + c.length
-      return ok
-    })
-  })
+  if (!isNoteName(song.tonic) || !Number.isInteger(song.bars) || song.bars < 1 || song.bars > MAX_SONG_BARS) return false
+  if (song.clips.length > MAX_CLIPS || song.groups.length > MAX_GROUPS) return false
+  if (song.bassClips && song.bassClips.length > MAX_CLIPS) return false
+  if (song.drumClips && song.drumClips.length > MAX_CLIPS) return false
+  const end = song.bars * sigBarTicks(song.sig)
+  let free = 0
+  for (const c of song.clips) {
+    if (c.start < free - TICK_SLACK || c.length <= 0 || c.start + c.length > end + TICK_SLACK) return false
+    if (c.chord !== null && !safeChord(c.chord)) return false
+    free = c.start + c.length
+  }
+  let gFree = 0
+  for (const g of song.groups) {
+    if (g.start < gFree - TICK_SLACK || g.length <= 0 || g.start + g.length > end + TICK_SLACK) return false
+    gFree = g.start + g.length
+  }
+  return true
 }
 
-/**
- * A link's decoded JSON as a song with fresh ids, brought up to date (`migrateSong`) and checked
- * (`isSong`, `isSafeSong`); or why not: not a song ('invalid'), or made by a newer app ('too-new').
- */
+/** Decode v1 (legacy sections+arrangement) or v2 (unified flat timeline) shared JSON into a Song. */
 export function fromShared(data: unknown, newId: () => string = () => crypto.randomUUID()): ShareResult {
-  const d = data as Partial<SharedSong> | null
+  const d = data as { v?: unknown; name?: unknown; song?: unknown } | null
   if (typeof d !== 'object' || d === null || typeof d.v !== 'number' || !Number.isInteger(d.v) || d.v < 1) return INVALID
   if (d.v > SHARE_VERSION) return { ok: false, reason: 'too-new' }
-  const body = d.song as { sections?: unknown; arrangement?: unknown } | undefined
-  if (typeof body !== 'object' || body === null || !Array.isArray(body.sections) || !Array.isArray(body.arrangement)) return INVALID
-  if (body.sections.length > MAX_SECTIONS || body.arrangement.length > MAX_BLOCKS) return INVALID
-  // Anything malformed is passed along as it is, for isSong to reject.
-  const sections = body.sections.map((s: unknown) => {
-    const sec = s as { clips?: unknown }
-    if (typeof sec !== 'object' || sec === null || !Array.isArray(sec.clips)) return s
-    return { ...sec, id: newId(), clips: sec.clips.map((c: unknown) => (typeof c === 'object' && c !== null ? { ...c, id: newId() } : c)) }
-  })
-  const sectionId = (i: unknown) => (Number.isInteger(i) ? (sections[i as number] as { id?: unknown } | undefined)?.id : undefined)
-  const arrangement = body.arrangement.map((i: unknown) => ({ id: newId(), section: sectionId(i) }))
-  const song = migrateSong({ ...body, sections, arrangement })
+  const body = d.song as Record<string, unknown> | undefined
+  if (typeof body !== 'object' || body === null) return INVALID
+
+  let raw: unknown
+  if (d.v === 1) {
+    if (!Array.isArray(body.sections) || !Array.isArray(body.arrangement)) return INVALID
+    if (body.sections.length > MAX_SECTIONS || body.arrangement.length > MAX_BLOCKS) return INVALID
+    const sections = body.sections.map((s: unknown) => {
+      const sec = s as { clips?: unknown }
+      if (typeof sec !== 'object' || sec === null || !Array.isArray(sec.clips)) return s
+      return { ...sec, id: newId(), clips: sec.clips.map((c: unknown) => (typeof c === 'object' && c !== null ? { ...c, id: newId() } : c)) }
+    })
+    const sectionId = (i: unknown) => (Number.isInteger(i) ? (sections[i as number] as { id?: unknown } | undefined)?.id : undefined)
+    const arrangement = body.arrangement.map((i: unknown) => ({ id: newId(), section: sectionId(i) }))
+    raw = { ...body, sections, arrangement }
+  } else {
+    if (!Array.isArray(body.clips) || !Array.isArray(body.groups)) return INVALID
+    if (body.clips.length > MAX_CLIPS || body.groups.length > MAX_GROUPS) return INVALID
+    const withIds = (list: unknown[]) => list.map((x) => (typeof x === 'object' && x !== null ? { ...(x as object), id: newId() } : x))
+    raw = {
+      ...body,
+      clips: withIds(body.clips),
+      groups: withIds(body.groups),
+      bassClips: Array.isArray(body.bassClips) ? withIds(body.bassClips) : body.bassClips ?? null,
+      drumClips: Array.isArray(body.drumClips) ? withIds(body.drumClips) : body.drumClips ?? null,
+    }
+  }
+
+  const song = migrateSong(raw)
   if (!isSong(song)) return INVALID
   const ordered: Song = {
     ...song,
-    sections: song.sections.map((s) => ({ ...s, clips: [...s.clips].sort((a, b) => a.start - b.start) })),
+    clips: [...song.clips].sort((a, b) => a.start - b.start),
+    groups: [...song.groups].sort((a, b) => a.start - b.start),
+    bassClips: song.bassClips ? [...song.bassClips].sort((a, b) => a.start - b.start) : null,
+    drumClips: song.drumClips ? [...song.drumClips].sort((a, b) => a.start - b.start) : null,
   }
   if (!isSafeSong(ordered)) return INVALID
   const name = typeof d.name === 'string' ? d.name.trim().slice(0, MAX_NAME) : ''
@@ -230,7 +246,9 @@ export function planShared(
   const name = sharedSessionName(shared.name, existing.map((s) => s.name))
   const prefix = sessionPrefix(id)
   const writes: [string, string][] = [[prefix + 'track', JSON.stringify(packSongHistory({ past: [], present: shared.song, future: [] }))]]
-  if (shared.song.arrangement.length > 0) writes.push([prefix + 'songOpen', 'true'])
+  if (shared.song.bassClips !== null || shared.song.drumClips !== null) {
+    writes.push([prefix + 'tracksOpen', 'true'])
+  }
   return {
     sessions: [{ id, name, created: now, updated: now, favorite: false, folder: null }],
     folders: [],

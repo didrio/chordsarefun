@@ -1,129 +1,86 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ChordInspector, type InspectorTab } from './components/ChordInspector'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { BottomDock, type DockTab } from './components/BottomDock'
 import { ChordMenu, type ChordMenuGroup } from './components/ChordMenu'
-import { NotesLane } from './components/NotesLane'
-import { ProgressionBrowser } from './components/ProgressionBrowser'
-import { HomeNotice } from './components/HomeNotice'
-import { DiceIcon } from './components/DiceIcon'
-import { InstrumentsPanel } from './components/InstrumentsPanel'
-import { HelpTip } from './components/HelpTip'
+import { ColorMenu } from './components/ColorMenu'
 import { ExportMenu, type ExportChoice } from './components/ExportMenu'
 import { ExportStatus, type ExportJob } from './components/ExportStatus'
-import { SongMenu } from './components/SongMenu'
-import { Panel } from './components/Panel'
-import { LoopIcon, PauseIcon, PlayIcon, PlusIcon, RedoIcon, StopIcon, UndoIcon } from './components/Icons'
-import { SessionMenu } from './components/SessionBrowser'
-import { SongPanel } from './components/SongPanel'
-import type { BlockDrag } from './components/useBlockDrag'
-import { Timeline } from './components/Timeline'
-import { useChordDrag, type DragState } from './components/useChordDrag'
-import { describeBlockDrop, describeChipDrop, describeDrop, doneLabel, heldName } from './dropLabel'
-import { isFreshStorage, legacyMusic, sessionPrefix, songHistory, useSessions, type Sessions } from './session'
-import { downloadBackup, IMPORT_FULL, readImport } from './backup'
-import { SaveWarning } from './components/SaveWarning'
-import { UpdateNotice } from './components/UpdateNotice'
+import { HelpTip } from './components/HelpTip'
+import { HomeNotice } from './components/HomeNotice'
+import {
+  LoopIcon,
+  MetronomeIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+  RedoIcon,
+  SlidersIcon,
+  StopIcon,
+  UndoIcon,
+  VoicingIcon,
+} from './components/Icons'
 import { InstalledWelcome } from './components/InstalledWelcome'
-import { isInstalled } from './pwa'
+import { InstrumentLanes, TrackHeaders, type InstTrackKind } from './components/InstrumentTracks'
+import type { SelectedInstClip } from './components/InstrumentsPanel'
+import { NotesLane } from './components/NotesLane'
+import { ProgressionBrowser } from './components/ProgressionBrowser'
+import { RandomMenu } from './components/RandomMenu'
+import { SaveWarning } from './components/SaveWarning'
+import { SessionMenu } from './components/SessionBrowser'
 import { ShareMenu } from './components/ShareMenu'
 import { ShareNotice, type ShareOutcome } from './components/ShareNotice'
-import { decodeShare, planShared, sharedPayload } from './share'
+import { SongMenu } from './components/SongMenu'
+import { Timeline, type LoopRange, type TimeRange } from './components/Timeline'
+import { UpdateNotice } from './components/UpdateNotice'
+import { useChordDrag, type DragState } from './components/useChordDrag'
+import { ZoomNavigator } from './components/ZoomNavigator'
+import { downloadBackup, IMPORT_FULL, readImport } from './backup'
+import { downloadFile } from './download'
+import { describeDrop, doneLabel, heldName } from './dropLabel'
 import { useHistory } from './history'
-import { askToKeepStorage, usePersistentState } from './persist'
-import { clickSelect, EMPTY_SELECTION, pruneSelection, selectAll, type ClickMods, type Selection } from './selection'
-import { shortcutFor } from './shortcuts'
-import { COPY_KEY, DUPLICATE_KEY, IS_MAC, TAP } from './platform'
-import { DEFAULT_TRACK, withMusic, type Track, type TrackMusic } from './track'
-import {
-  addSection,
-  blockSpans,
-  changedSection,
-  copySection,
-  moveSection,
-  setSectionColor,
-  duplicateBlocks,
-  forkBlock,
-  insertBlocks,
-  moveBlocks,
-  removeBlocks,
-  sectionSegments,
-  songSegments,
-  songTicks,
-  stepGap,
-  MAIN_SECTION,
-  mapSongChords,
-  removeSection,
-  renameSection,
-  rescaleSong,
-  sectionName,
-  sectionOf,
-  sectionTrack,
-  songClips,
-  songFromTrack,
-  songHasChords,
-  songWithProgression,
-  withSectionTrack,
-  type Section,
-  type Song,
-} from './song'
 import {
   ensureAudio,
-  renderAudio,
   pausePlayback,
   playheadTicks,
   previewChord,
   previewProgression,
+  renderAudio,
   schedule,
   seekPlayback,
   setBpm as setTransportBpm,
-  setMetronome,
   setGroove as setAudioGroove,
+  setMetronome,
   silenceAll,
   startPlayback,
   stopPlayback,
   stopPreview,
 } from './music/audio'
 import { canInvert, chordName, invert, shiftOctave, type Chord } from './music/chord'
-import { downloadMidi, PART_LABELS } from './music/midi'
-import { renderedWav } from './music/wav'
-import { downloadFile } from './download'
-import { exportFileName } from './names'
+import { applyGroove, GROOVES, matchingGroove, pickRandom, type GrooveSettings } from './music/grooves'
 import { keyCandidates, suggestHome, type Home } from './music/home'
-import { inContext } from './music/suggest'
+import { downloadMidi, PART_LABELS } from './music/midi'
 import { PROGRESSIONS, type Progression, type ProgressionParts } from './music/progressions'
-import {
-  applyGroove,
-  GROOVES,
-  matchingGroove,
-  pickRandom,
-  type GrooveSettings,
-} from './music/grooves'
-import {
-  chordToKey,
-  isDiatonic,
-  rootDegree,
-  type PaletteFlavor,
-} from './music/theory'
 import { segmentsEnd } from './music/segments'
-import { fitOctave, smoothVoicing } from './music/voicing'
+import { inContext } from './music/suggest'
+import { chordToKey, isDiatonic, rootDegree, type PaletteFlavor } from './music/theory'
 import {
   addEmptyClip,
   addNextEmptyClip,
+  BAR_OPTIONS,
   chordClips,
-  dropChanges,
   clipEnd,
-  fitToLength,
-  gridStep,
+  dropChanges,
+  fillSpace,
   GRIDS,
+  gridStep,
+  MAX_SONG_BARS,
   nudgeClips,
   planDrop,
   planDuplicate,
-  playbackEnd,
   removeClip,
   resizeClip,
   resizeClips,
-  fillSpace,
-  scaleClips,
   sameClips,
+  scaleClips,
   sigBarTicks,
   sigBeatTicks,
   stepGrid,
@@ -134,27 +91,67 @@ import {
   type HeldChord,
   type TimeSignature,
 } from './music/timeline'
+import { fitOctave, smoothVoicing } from './music/voicing'
+import { renderedWav } from './music/wav'
+import { exportFileName } from './names'
+import { askToKeepStorage, usePersistentState } from './persist'
+import { DUPLICATE_KEY, IS_MAC } from './platform'
+import { isInstalled } from './pwa'
+import { clickSelect, EMPTY_SELECTION, pruneSelection, selectAll, type ClickMods, type Selection } from './selection'
+import { isFreshStorage, legacyMusic, sessionPrefix, songHistory, useSessions, type Sessions } from './session'
+import { decodeShare, planShared, sharedPayload } from './share'
+import { shortcutFor } from './shortcuts'
+import {
+  addSpanClip,
+  applySongGroove,
+  canPlaceGroup,
+  clipsInRange,
+  createGroup,
+  deleteGroupWithChords,
+  duplicateGroup,
+  duplicateSpanClip,
+  effectiveBassClips,
+  effectiveDrumClips,
+  ensureBars,
+  GROUP_LABELS,
+  groupEnd,
+  mapSongChords,
+  materializeSpans,
+  moveGroup,
+  moveSpanClip,
+  OTHER_GROUP,
+  renameGroup,
+  rescaleSong,
+  resizeGroup,
+  resizeSpanClip,
+  setGroupColor,
+  setSongBars,
+  songAsTrack,
+  songFromTrack,
+  songHasChords,
+  songSegments,
+  songTicks,
+  songWithProgression,
+  splitSpanClip,
+  ungroup,
+  withTrack,
+  type BassClip,
+  type DrumClip,
+  type Group,
+  type Song,
+} from './song'
+import { DEFAULT_TRACK, withMusic, type Track, type TrackMusic } from './track'
+import type { InspectorTab } from './components/ChordInspector'
 
-/** Take the shared song out of the URL (keeping the page and its query), so a reload doesn't open it again. */
 const clearShareHash = () => window.history.replaceState(window.history.state, '', location.pathname + location.search)
 
-/**
- * The app shell: sessions. The workspace below is keyed by session, so switching
- * sessions remounts it and every setting loads from that session's saved values.
- */
 export default function App() {
-  // The installed app opening on empty storage explains where the browser's sessions are (T33). Read before
-  // useSessions makes the first session; not when a shared link is opening (that's what they came for).
   const [welcome, setWelcome] = useState(() => isFreshStorage() && isInstalled() && sharedPayload(location.hash) === null)
   const sessions = useSessions()
   const flushRef = useRef<() => void>(() => {})
-  /** Save what's on screen first, so a switch, copy or backup has the latest edits and undo history. */
   const flush = () => flushRef.current()
 
-  // A shared song in the URL (`#song=…`, share.ts): read on load, and when the hash changes (a link
-  // pasted into a tab that's already open). It becomes a new session, opened; the hash is then cleared.
   const [incoming, setIncoming] = useState(() => sharedPayload(location.hash))
-  // While a link from the page load is read (a few ms), show nothing, so the last session doesn't flash first.
   const [booting, setBooting] = useState(incoming !== null)
   const [shareOutcome, setShareOutcome] = useState<ShareOutcome | null>(null)
   const latestSessions = useRef(sessions)
@@ -168,10 +165,9 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (incoming === null) return
-    let cancelled = false // StrictMode runs this twice: only the second one imports
+    let cancelled = false
     void decodeShare(incoming).then((result) => {
       if (cancelled) return
-      // A link from a newer app stays in the URL, so reloading (and getting that app) opens it.
       if (result.ok || result.reason !== 'too-new') clearShareHash()
       if (!result.ok) setShareOutcome({ kind: result.reason })
       else {
@@ -209,7 +205,6 @@ export default function App() {
     flush()
     downloadBackup()
   }
-  /** The welcome's import: opens the most recently edited imported session; an error to show, or null. */
   const importFromWelcome = async (text: string) => {
     flush()
     const s = latestSessions.current
@@ -253,87 +248,137 @@ const isSelection = (v: unknown) => {
   return typeof s === 'object' && s !== null && Array.isArray(s.ids) && s.ids.every((id) => typeof id === 'string')
 }
 
-/** Elements whose clicks don't clear the clip selection. */
 const KEEPS_SELECTION =
-  '.clip, .song-block, button, input, select, label, summary, .ruler, .panel, .notes-lane, .dropdown, .floating-notices, .modal-backdrop, .chord-menu'
+  '.clip, .group-header, .inst-clip, button, input, select, label, summary, .ruler, .panel, .bottom-dock, .notes-lane, .dropdown, .floating-notices, .modal-backdrop, .chord-menu, .stage-strip, .zoom-nav, .track-headers'
 
-/** Chord size for ideas. The Triads/7ths/9ths toggle is gone with the palette, so ideas use triads. */
 const flavor: PaletteFlavor = 'triads'
-
-/** Grooves random picks choose from: not plain "Just chords", and not the 3/4-only waltz. */
 const RANDOM_GROOVES = GROOVES.filter((g) => g.id !== 'just' && g.id !== 'waltz')
-
-/** Longest a chord sounds in a progression preview, so previews stay quick at slow tempos. */
 const MAX_PREVIEW_SECONDS = 1.5
+const MIN_CANVAS_BARS = 16
 
 type WorkspaceProps = {
-  /** Storage key prefix of the session (see session.ts). */
   prefix: string
   sessions: Sessions
-  /** The sessions trigger (and window), shown in the song bar; given a way to pause the song before hearing a session. */
   sessionMenu: (onBeforePreview: () => void) => ReactNode
-  /** Set to this workspace's "save everything now", so a session can be copied right away. */
   flushRef: { current: () => void }
-  /** Save everything, then download a backup of every session (the save warning offers it). */
   onBackup: () => void
-  /** What opening a shared link did (shown as a notice until dismissed), or null. */
   shareOutcome: ShareOutcome | null
   onShareDone: () => void
 }
 
 function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOutcome, onShareDone }: WorkspaceProps) {
-  // Everything here is saved in the session (keys listed in SESSION_KEYS).
   const k = (key: string) => prefix + key
-  // Hidden by default: powerful, but a lot on first sight.
-  const [moreOpen, setMoreOpen] = usePersistentState(k('moreOpen'), false)
-  const [instrumentsOpen, setInstrumentsOpen] = usePersistentState(k('instrumentsOpen'), false)
-  const [songOpen, setSongOpen] = usePersistentState(k('songOpen'), false)
+  const [voicingOpen, setVoicingOpen] = usePersistentState(k('moreOpen'), false)
+  const [tracksOpen, setTracksOpen] = usePersistentState(k('tracksOpen'), false)
   const [gridKey, setGridKey] = usePersistentState<GridKey>(k('grid'), '1/4', (v) => GRIDS.some((g) => g.key === v))
   const [loop, setLoop] = usePersistentState(k('loop'), true)
   const [metronomeOn, setMetronomeOn] = usePersistentState(k('metronome'), false)
   const [metronomeVolume, setMetronomeVolume] = usePersistentState(k('metronomeVolume'), 0.6)
-  // The details panel's tab is sticky (like a DAW's device view): it stays on whatever you used last.
-  const [inspectorTab, setInspectorTab] = usePersistentState<InspectorTab>(
+  const [dockTab, setDockTab] = usePersistentState<DockTab>(
     k('inspectorTab'),
     'ideas',
-    (v) => v === 'ideas' || v === 'flavors' || v === 'notes',
+    (v) => v === 'ideas' || v === 'flavors' || v === 'notes' || v === 'instruments',
   )
-  // The details panel shows the inspected clip: the last one selected on its own. It
-  // stays when you click elsewhere (deselect); only selecting another clip switches it.
+  const lastChordTab = useRef<InspectorTab>(dockTab === 'instruments' ? 'ideas' : dockTab)
+  const setTab = (next: DockTab) => {
+    if (next !== 'instruments') lastChordTab.current = next
+    setDockTab(next)
+  }
+
   const [inspectedId, setInspectedId] = usePersistentState<string | null>(
     k('inspected'),
     null,
     (v) => v === null || typeof v === 'string',
   )
-  // The song (key, tempo, time signature, and its sections: chords, length, instruments) is the
-  // undoable, saved document. Sessions saved before songs open as a song with one unnamed
-  // section; those saved before the instruments and tempo joined the track get their old values.
+
   const [legacy] = useState(() => legacyMusic(prefix))
   const [songPersist] = useState(() => songHistory(prefix, legacy))
   const song = useHistory<Song>(songFromTrack({ ...DEFAULT_TRACK, ...legacy }), songPersist)
-  // The section being edited: session state, not part of undo (like the selection). A stale id means the first.
-  const [storedSection, setStoredSection] = usePersistentState<string>(k('section'), MAIN_SECTION, (v) => typeof v === 'string')
-  const section = sectionOf(song.value, storedSection)
-  const sectionId = section.id
-  /** An edit of the edited section's track, as an edit of the song (key, tempo and meter go to the song). */
-  const inSection = (update: (t: Track) => Track) => (s: Song) => withSectionTrack(s, sectionId, update(sectionTrack(s, sectionId)))
-  /**
-   * Edits of the edited section seen as a track (its chords, length and instruments with the
-   * song's key, tempo and time signature). Everything that edits chords goes through this and
-   * never needs to know about songs; song-wide changes (key, meter) use `song` directly.
-   */
+  const { tonic, mode, sig, bpm, bars, groove, clips, groups } = song.value
+  const barTicks = sigBarTicks(sig)
+  const beatTicks = sigBeatTicks(sig)
+  const gridTicks = gridStep(gridKey, barTicks)
+  const totalSongTicks = songTicks(song.value)
+
+  // Zoom & Pan state: defaults to showing 4 bars (or full song if <= 8 bars on load) on a 16+ bar zoomable canvas!
+  const [extraCanvasBars, setExtraCanvasBars] = useState(() => Math.max(MIN_CANVAS_BARS, bars + 4))
+  const canvasBars = Math.min(MAX_SONG_BARS, Math.max(extraCanvasBars, bars, bars > 4 ? bars + 4 : MIN_CANVAS_BARS))
+  const canvasTicks = canvasBars * barTicks
+  const [view, setView] = useState<{ start: number; end: number }>(() => ({
+    start: 0,
+    end: Math.min(Math.max(bars, 4), 8),
+  }))
+  const viewStart = Math.max(0, Math.min(view.start, Math.max(0, canvasBars - 1)))
+  const viewEnd = Math.max(viewStart + 1, Math.min(view.end, canvasBars))
+  const visibleBars = viewEnd - viewStart
+
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const syncingScroll = useRef(false)
+  const setViewWindow = useCallback(
+    (start: number, end: number) => {
+      const span = Math.max(1, Math.min(end - start, MAX_SONG_BARS))
+      const maxBars = Math.max(canvasBars, Math.ceil(end))
+      const s = Math.max(0, Math.min(start, maxBars - span))
+      setView({ start: s, end: s + span })
+    },
+    [canvasBars],
+  )
+
+  // Keep DOM scrollLeft synced with viewStart whenever user pans/zooms via ZoomNavigator or buttons.
+  useEffect(() => {
+    const vp = viewportRef.current
+    if (!vp) return
+    const targetLeft = (viewStart / canvasBars) * vp.scrollWidth
+    if (Math.abs(vp.scrollLeft - targetLeft) > 1.5) {
+      syncingScroll.current = true
+      vp.scrollLeft = targetLeft
+      window.requestAnimationFrame(() => {
+        syncingScroll.current = false
+      })
+    }
+  }, [viewStart, visibleBars, canvasBars])
+
+  // Native wheel / pinch zoom directly over the DAW viewport!
+  useEffect(() => {
+    const vp = viewportRef.current
+    if (!vp) return
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      const factor = e.deltaY > 0 ? 1.16 : 0.86
+      const rect = vp.getBoundingClientRect()
+      const anchorRatio = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1)
+      const anchorBar = viewStart + anchorRatio * visibleBars
+      const nextSpan = Math.min(MAX_SONG_BARS, Math.max(1, visibleBars * factor))
+      const nextCanvas = Math.max(canvasBars, Math.min(MAX_SONG_BARS, Math.ceil(nextSpan / 4) * 4))
+      if (nextCanvas > canvasBars) setExtraCanvasBars(nextCanvas)
+      let s = anchorBar - anchorRatio * nextSpan
+      let end = s + nextSpan
+      if (s < 0) {
+        end -= s
+        s = 0
+      }
+      if (end > nextCanvas) {
+        s = Math.max(0, s - (end - nextCanvas))
+        end = nextCanvas
+      }
+      setView({ start: s, end })
+    }
+    vp.addEventListener('wheel', onWheel, { passive: false })
+    return () => vp.removeEventListener('wheel', onWheel)
+  }, [viewStart, visibleBars, canvasBars])
+
+  // Track lens for pure chord helpers
   const track = {
-    commit: (update: (t: Track) => Track) => song.commit(inSection(update)),
+    commit: (update: (t: Track) => Track) => song.commit((s) => withTrack(s, update(songAsTrack(s)))),
     beginGesture: song.beginGesture,
-    updateGesture: (update: (t: Track) => Track) => song.updateGesture(inSection(update)),
+    updateGesture: (update: (t: Track) => Track) => song.updateGesture((s) => withTrack(s, update(songAsTrack(s)))),
   }
   useEffect(() => {
     flushRef.current = song.flush
   })
-  // Leaving the session (switching): silence everything it was playing or previewing, so
-  // nothing from it sounds in the session that opens next (which never starts playing by itself).
   useEffect(() => () => silenceAll(), [])
-  // "Last edited" in the session list.
+
   const touch = useRef(sessions.touch)
   useEffect(() => {
     touch.current = sessions.touch
@@ -346,8 +391,7 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     }
     touch.current()
   }, [song.value])
-  // "Opened … from a link" goes away by itself once you edit the song (compared with the song as it opened,
-  // not "after the first render", which StrictMode runs twice).
+
   const songAtOpen = useRef(song.value)
   const shareDone = useRef(onShareDone)
   useEffect(() => {
@@ -356,82 +400,91 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
   useEffect(() => {
     if (song.value !== songAtOpen.current) shareDone.current()
   }, [song.value])
-  const { tonic, mode, sig, bpm, sections, arrangement } = song.value
-  const { clips, bars, groove } = section
-  const barTicks = sigBarTicks(sig)
-  const beatTicks = sigBeatTicks(sig)
-  const gridTicks = gridStep(gridKey, barTicks)
+
   const withClips = (update: (c: Clip[]) => Clip[]) => (t: Track) => {
     const next = update(t.clips)
     return sameClips(next, t.clips) ? t : { ...t, clips: next }
   }
-  const setClips = (update: (c: Clip[]) => Clip[]) => track.commit(withClips(update))
-  /** Instruments and tempo: one undo step per change (no step if nothing changed). */
+  const setClips = (update: (c: Clip[]) => Clip[]) => {
+    song.commit((s) => {
+      const next = update(s.clips)
+      if (sameClips(next, s.clips)) return s
+      const maxEnd = next.reduce((m, c) => Math.max(m, clipEnd(c)), 0)
+      return ensureBars({ ...s, clips: next }, Math.ceil(maxEnd / barTicks))
+    })
+  }
   const setMusic = (music: Partial<TrackMusic>) => track.commit((t) => withMusic(t, music))
-  const setBpm = (bpm: number) => setMusic({ bpm })
-  const setGroove = (groove: GrooveSettings) => setMusic({ groove })
-  /** A slider being dragged: the whole drag is one undo step, started by track.beginGesture. */
-  const slideGroove = (groove: GrooveSettings) => track.updateGesture((t) => withMusic(t, { groove }))
-  // Saved too, so a session reopens with the same chord (and its panel) open.
+  const setBpm = (nextBpm: number) => setMusic({ bpm: nextBpm })
+  const setGroove = (nextGroove: GrooveSettings) => song.commit((s) => applySongGroove(s, nextGroove))
+  const slideGroove = (nextGroove: GrooveSettings) => song.updateGesture((s) => applySongGroove(s, nextGroove))
+
+  // Selections: chords, highlighted time range, group, or decoupled Bass/Drum clip
   const [rawSelection, setSelection] = usePersistentState<Selection>(k('selection'), EMPTY_SELECTION, isSelection)
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null)
+  const [timeRange, setTimeRange] = useState<TimeRange | null>(null)
+  const [selectedInstRef, setSelectedInstRef] = useState<{ kind: InstTrackKind; id: string } | null>(null)
+
   const [playState, setPlayState] = useState<'stopped' | 'playing' | 'paused'>('stopped')
-  /**
-   * What the transport plays: the edited section, or the whole song (▶ Song). One transport,
-   * never two things at once; Space resumes whichever was used last.
-   */
-  const [playScope, setPlayScope] = useState<'section' | 'song'>('section')
-  /** Playheads in ticks while stopped/paused (the section's and the song's); while playing the audio transport is the source of truth. */
   const [playhead, setPlayhead] = useState(0)
-  const [songPlayhead, setSongPlayhead] = useState(0)
+  const [loopRange, setLoopRange] = useState<LoopRange | null>(null)
   const isPlaying = playState === 'playing'
-  /** Set when a progression is loaded mid-playback: restart from the top once it's scheduled. */
   const restartRef = useRef(false)
-  /** Set when playback switches between the section and the song: start from here once the other is scheduled. */
-  const pendingStart = useRef<number | null>(null)
 
-  const totalTicks = bars * barTicks
-  // Undo can shorten the track (or the song) under the playhead.
-  const playheadPos = playhead < totalTicks ? playhead : 0
-  // The song: its blocks back to back, and what playing it plays (one segment per block).
-  const spans = useMemo(() => blockSpans({ sections, sig, arrangement }), [sections, sig, arrangement])
-  const songLength = useMemo(() => songTicks({ sections, sig, arrangement }), [sections, sig, arrangement])
-  const songSegs = useMemo(() => songSegments(song.value), [song.value])
-  const songPos = songPlayhead < songLength ? songPlayhead : 0
+  const playheadPos = playhead < totalSongTicks ? playhead : 0
+  const activeLoopRange =
+    loopRange && loopRange.end <= totalSongTicks && loopRange.end - loopRange.start >= barTicks ? loopRange : null
 
-  // Exporting: an audio render runs in the background (one at a time) with its progress shown.
   const [exportJob, setExportJob] = useState<ExportJob | null>(null)
   const renderAbort = useRef<AbortController | null>(null)
-  // Opening another session cancels a render still running.
   useEffect(() => () => renderAbort.current?.abort(), [])
-  // A song with no blocks left (removed, undone) can't be what plays: the section takes over.
-  const scope: 'section' | 'song' = playScope === 'song' && songLength > 0 ? 'song' : 'section'
-  const songScope = scope === 'song'
-  const sectionPlaying = isPlaying && !songScope
-  const songPlaying = isPlaying && songScope
-  // The key is the song's: detection and the suggestion look at every section's chords.
-  const allClips = useMemo(() => songClips({ sections, sig, arrangement }), [sections, sig, arrangement])
-  const hasWork = allClips.some((c) => c.chord !== null)
-  // Once there's work worth keeping, ask the browser not to clear it when space runs low.
+
+  const hasWork = songHasChords(song.value)
   useEffect(() => {
     if (hasWork) askToKeepStorage()
   }, [hasWork])
-  const homeSuggestion = useMemo(() => suggestHome(allClips, { tonic, mode }), [allClips, tonic, mode])
-  const detectedKeys = useMemo(() => keyCandidates(allClips), [allClips])
-  /**
-   * After a home change: the home the chords were written in, offered as "move them".
-   * It lasts while every section is untouched (same sections array) and home is still `to`.
-   */
-  const [homeOffer, setHomeOffer] = useState<{ from: Home; to: Home; sections: Section[] } | null>(null)
+  const homeSuggestion = useMemo(() => suggestHome(clips, { tonic, mode }), [clips, tonic, mode])
+  const detectedKeys = useMemo(() => keyCandidates(clips), [clips])
+  const [homeOffer, setHomeOffer] = useState<{ from: Home; to: Home; clips: Clip[] } | null>(null)
   const activeOffer =
-    homeOffer && homeOffer.sections === sections && homeOffer.to.tonic === tonic && homeOffer.to.mode === mode ? homeOffer : null
-  // Undo/delete can remove selected clips; ignore ids that no longer exist.
+    homeOffer && homeOffer.clips === clips && homeOffer.to.tonic === tonic && homeOffer.to.mode === mode ? homeOffer : null
+
   const selection = pruneSelection(rawSelection, clips)
   const selectedIds = selection.ids
   const sortedClips = [...clips].sort((a, b) => a.start - b.start)
   const selectedClips = sortedClips.filter((c) => selectedIds.includes(c.id))
   const multiSelected = selectedClips.length > 1
   const inspected = clips.find((c) => c.id === inspectedId) ?? null
-  /** The nearest chords before/after a clip (empty clips skipped), and where a looping track goes back to. */
+  const selectedGroup = groups.find((g) => g.id === selectedGroupId) ?? null
+
+  const bassClips = useMemo(() => effectiveBassClips(song.value), [song.value])
+  const drumClips = useMemo(() => effectiveDrumClips(song.value), [song.value])
+  const selectedInstClip: SelectedInstClip | null = useMemo(() => {
+    if (!selectedInstRef) return null
+    if (selectedInstRef.kind === 'bass') {
+      const found = bassClips.find((c) => c.id === selectedInstRef.id)
+      return found ? { kind: 'bass', clip: found } : null
+    }
+    const found = drumClips.find((c) => c.id === selectedInstRef.id)
+    return found ? { kind: 'drums', clip: found } : null
+  }, [selectedInstRef, bassClips, drumClips])
+
+  // Measure Voicing height for left TrackHeaders alignment when both Tracks and Voicing are open
+  const voicingWrapRef = useRef<HTMLDivElement>(null)
+  const [measuredVoicingHeight, setMeasuredVoicingHeight] = useState(0)
+  useEffect(() => {
+    if (!voicingOpen || !tracksOpen) return
+    const el = voicingWrapRef.current
+    if (!el) return
+    const obs = new ResizeObserver((entries) => {
+      const h = entries[0]?.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height
+      setMeasuredVoicingHeight(h)
+    })
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [voicingOpen, tracksOpen, clips.length])
+  const voicingHeight = voicingOpen && tracksOpen ? measuredVoicingHeight : 0
+
   const spotOf = (id: string) => {
     const i = sortedClips.findIndex((c) => c.id === id)
     const prev = [...sortedClips.slice(0, i)].reverse().find((c) => c.chord)?.chord ?? null
@@ -440,189 +493,136 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     const loopTo = !next && loop && first && first.id !== id ? first.chord : null
     return { prev, next, loopTo, tonic, mode, flavor }
   }
-  // The song's blocks have their own selection; selecting blocks clears the chords' and vice versa.
-  const [rawBlockSelection, setBlockSelection] = useState<Selection>(EMPTY_SELECTION)
-  const blockSelection = pruneSelection(rawBlockSelection, spans)
-  const selectedBlocks = blockSelection.ids
-  const blocksActive = selectedBlocks.length > 0
-  /**
-   * Change the selection, and with it the details panel: one clip selected shows it on
-   * that clip (on the tab used last); several show its empty state. Deselecting leaves it as it is.
-   */
+
   const select = (next: Selection) => {
     setSelection(next)
-    if (next.ids.length > 0) setBlockSelection(EMPTY_SELECTION)
+    if (next.ids.length > 0) {
+      setSelectedGroupId(null)
+      setSelectedInstRef(null)
+    }
     if (next.ids.length !== 1) return
     setInspectedId(next.ids[0])
+    if (dockTab === 'instruments') setDockTab(lastChordTab.current)
   }
   const selectOnly = (id: string) => select({ ids: [id], anchor: id })
-  const clearSelection = () => setSelection(EMPTY_SELECTION)
+  const clearSelection = useCallback(() => {
+    setSelection(EMPTY_SELECTION)
+    setSelectedGroupId(null)
+    setSelectedInstRef(null)
+    setTimeRange(null)
+  }, [setSelection])
 
-  /**
-   * What the polite live region says (T31): drop results and keyboard edits, for screen readers.
-   * Saying the same thing twice toggles a trailing no-break space, so it's read again.
-   */
   const [spoken, setSpoken] = useState('')
   const announce = (text: string | null) => {
     if (text) setSpoken((s) => (s === text ? `${text}\u00a0` : text))
   }
-  /** The chord or song block that has keyboard focus, if any: ←/→ step from it (T31). */
-  const focusedItem = (): { kind: 'clip' | 'block'; id: string } | null => {
+  const focusedItem = (): { kind: 'clip'; id: string } | null => {
     const el = document.activeElement
     if (!(el instanceof HTMLElement)) return null
     if (el.dataset.clipId) return { kind: 'clip', id: el.dataset.clipId }
-    if (el.dataset.blockId) return { kind: 'block', id: el.dataset.blockId }
     return null
   }
-  const focusItem = (kind: 'clip' | 'block', id: string) =>
-    document.querySelector<HTMLElement>(`[data-${kind}-id="${CSS.escape(id)}"]`)?.focus()
-  /** Words for some chords: "Cm", "3 chords". */
+  const focusItem = (id: string) => document.querySelector<HTMLElement>(`[data-clip-id="${CSS.escape(id)}"]`)?.focus()
   const chordsWord = (ids: string[]) => {
     const one = ids.length === 1 ? clips.find((c) => c.id === ids[0]) : undefined
     return one ? (one.chord ? chordName(one.chord) : 'empty spot') : `${ids.length} chords`
   }
 
+  // --- Audio Scheduling (ONE transport, ONE playhead!) ------------------------------------
 
   useEffect(() => setTransportBpm(bpm), [bpm])
   useEffect(() => setMetronome(metronomeOn, metronomeVolume), [metronomeOn, metronomeVolume])
   useEffect(() => setAudioGroove(groove), [groove])
 
-  /** Each scope's length, playhead (while stopped) and setter. */
-  const scopes = {
-    section: { total: totalTicks, pos: playheadPos, set: setPlayhead },
-    song: { total: songLength, pos: songPos, set: setSongPlayhead },
-  }
-
-  /** Stop and return the scope that plays (or played last) to its start. */
   const stop = () => {
     stopPlayback()
     setPlayState('stopped')
-    scopes[scope].set(0)
+    setPlayhead(activeLoopRange ? activeLoopRange.start : 0)
   }
   const stopRef = useRef(stop)
   useEffect(() => {
     stopRef.current = stop
   })
 
-  const sectionSegs = useMemo(() => sectionSegments(song.value, storedSection), [song.value, storedSection])
-  const segments = songScope ? songSegs : sectionSegs
-  const scopeTicks = songScope ? songLength : totalTicks
+  const segments = useMemo(() => songSegments(song.value), [song.value])
 
-  // Keep the audio schedule in sync with what plays (live edits while playing).
   useEffect(() => {
-    // A progression loaded while playing restarts from the top (seek first: in one-shot
-    // mode a shorter track would otherwise end playback right away).
     if (restartRef.current) {
       restartRef.current = false
-      if (!songScope) seekPlayback(0)
+      seekPlayback(activeLoopRange ? activeLoopRange.start : 0)
     }
-    schedule({ segments, totalTicks: scopeTicks, sig, loop, onEnd: () => stopRef.current() })
-    // Switching between the section and the song: start once the new one is scheduled.
-    if (pendingStart.current !== null) {
-      startPlayback(pendingStart.current)
-      pendingStart.current = null
-    }
-  }, [segments, scopeTicks, sig, loop, songScope])
+    schedule({
+      segments,
+      totalTicks: totalSongTicks,
+      sig,
+      loop,
+      loopRange: activeLoopRange,
+      onEnd: () => stopRef.current(),
+    })
+  }, [segments, totalSongTicks, sig, loop, activeLoopRange])
 
-  /** In play-once mode, playback ends with the last chord (or the track, if empty). */
-  const endOf = (scope: 'section' | 'song') => (scope === 'song' ? segmentsEnd(songSegs) : playbackEnd(clips, totalTicks))
-  const pastEnd = (ticks: number, which = scope) => !loop && ticks >= endOf(which)
+  const endOfPlayback = () => segmentsEnd(segments)
+  const pastEnd = (ticks: number) => !loop && ticks >= endOfPlayback()
 
-  /** Pause whatever plays, keeping its position. */
   const pause = () => {
-    scopes[scope].set(pausePlayback() % Math.max(scopeTicks, 1))
+    setPlayhead(pausePlayback() % Math.max(totalSongTicks, 1))
     setPlayState('paused')
   }
 
-  /**
-   * Play the section or the song from its playhead. If the other one is playing, it stops (its
-   * position kept) and this one starts once it's scheduled.
-   */
-  const play = (which: 'section' | 'song') => {
-    if (which === 'song' && songLength === 0) return
-    const pos = scopes[which].pos
-    const from = pastEnd(pos, which) ? 0 : pos
-    stopPreview() // a preview still going would play over the track
-    ensureAudio() // must be kicked off inside the user gesture
-    scopes[which].set(from)
-    if (which === scope) startPlayback(from)
-    else {
-      if (isPlaying) scopes[scope].set(pausePlayback() % Math.max(scopeTicks, 1))
-      else stopPlayback()
-      pendingStart.current = from
-      setPlayScope(which)
+  const play = () => {
+    let from = playheadPos
+    if (loop && activeLoopRange && (from < activeLoopRange.start || from >= activeLoopRange.end)) {
+      from = activeLoopRange.start
+    } else if (pastEnd(from)) {
+      from = 0
     }
+    stopPreview()
+    ensureAudio()
+    setPlayhead(from)
+    startPlayback(from)
     setPlayState('playing')
   }
 
-  /** Space: pause whatever plays, or resume the one used last. */
-  const togglePlay = () => (isPlaying ? pause() : play(scope))
+  const togglePlay = () => (isPlaying ? pause() : play())
 
-  /**
-   * Move a playhead (a ruler, or a click on empty track space). While the other scope plays,
-   * only this one's position changes; otherwise this scope becomes the one Space plays.
-   */
-  const seekIn = (which: 'section' | 'song', ticks: number) => {
-    const t = Math.min(Math.max(ticks, 0), scopes[which].total - 1)
-    if (which !== scope) {
-      if (!isPlaying) {
-        stopPlayback()
-        setPlayState('stopped')
-        setPlayScope(which)
-      }
-      scopes[which].set(t)
-      return
-    }
+  const seek = (ticks: number) => {
+    if (totalSongTicks <= 0) return
+    const t = Math.min(Math.max(ticks, 0), totalSongTicks - 1)
     if (isPlaying && pastEnd(t)) {
       pausePlayback()
       setPlayState('paused')
     } else if (isPlaying) {
       seekPlayback(t)
     }
-    scopes[which].set(t)
-  }
-  const seek = (ticks: number) => seekIn('section', ticks)
-
-  /** Where the chord track's playhead is while something plays: in song mode only while the edited section sounds. */
-  const playheadAt = (): number | null => {
-    const t = playheadTicks()
-    if (!songScope) return t % totalTicks
-    const at = songLength ? t % songLength : 0
-    const block = spans.find((b) => b.start <= at && at < b.start + b.length)
-    return block?.section === sectionId ? at - block.start : null
+    setPlayhead(t)
   }
 
-  /** ⌘D / Ctrl+D: copies of the selected chords right after them (planDuplicate), selected. */
+  const playheadAt = (): number | null => playheadTicks() % Math.max(totalSongTicks, 1)
+
+  // --- Chord edits -------------------------------------------------------------------------
+
   const duplicateSelected = () => {
     const copyIds = Object.fromEntries(selectedIds.map((id) => [id, crypto.randomUUID()]))
-    const result = planDuplicate(clips, selectedIds, copyIds, totalTicks, gridTicks, barTicks)
+    const result = planDuplicate(clips, selectedIds, copyIds, canvasTicks, gridTicks, barTicks)
     if (!result) return
     setClips(() => result.clips)
     select({ ids: result.placedIds, anchor: result.placedId })
     announce(`Duplicated ${chordsWord(selectedIds)}`)
   }
 
-  /** ⌥←/→ (Mac) or Ctrl+←/→: the selected chords one grid step into empty space (nudgeClips). */
   const nudgeSelected = (dir: -1 | 1) => {
-    const moved = nudgeClips(clips, selectedIds, dir, gridTicks, totalTicks, beatTicks, barTicks)
+    const moved = nudgeClips(clips, selectedIds, dir, gridTicks, canvasTicks, beatTicks, barTicks)
     if (!moved) return
     setClips(() => moved)
     announce(`Moved ${chordsWord(selectedIds)} ${dir < 0 ? 'earlier' : 'later'}`)
   }
 
-  /** Clear chord: the selected chords become empty spots, staying where they are. */
   const clearSelected = () => {
     setClips((c) => c.map((x) => (selectedIds.includes(x.id) ? { ...x, chord: null } : x)))
     announce(`Cleared ${chordsWord(selectedIds)}`)
-    // An empty spot has no flavors; land on its ideas (and stay there once it's filled).
-    setInspectorTab((t) => (t === 'flavors' ? 'ideas' : t))
+    setDockTab((t) => (t === 'flavors' ? 'ideas' : t))
   }
 
-  /**
-   * Dragging a chord's edge. With several chords selected and one of them grabbed, every selected
-   * chord's same edge moves by the same amount (resizeClips, from the clips as they were when the
-   * drag began); otherwise that chord alone (resizeClip). The whole drag is one undo step.
-   */
   const resizeFrom = useRef<{ clips: Clip[]; ids: string[]; origin: number } | null>(null)
   const startResize = (id: string, edge: 'start' | 'end') => {
     track.beginGesture()
@@ -633,24 +633,302 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
   }
   const resizeTo = (id: string, edge: 'start' | 'end', ticks: number) => {
     const from = resizeFrom.current
-    track.updateGesture(
-      withClips((c) => (from ? resizeClips(from.clips, from.ids, edge, ticks - from.origin, totalTicks) : resizeClip(c, id, edge, ticks, totalTicks))),
-    )
+    song.updateGesture((s) => {
+      const next = from
+        ? resizeClips(from.clips, from.ids, edge, ticks - from.origin, canvasTicks)
+        : resizeClip(s.clips, id, edge, ticks, canvasTicks)
+      if (sameClips(next, s.clips)) return s
+      const maxEnd = next.reduce((m, c) => Math.max(m, clipEnd(c)), 0)
+      return ensureBars({ ...s, clips: next }, Math.ceil(maxEnd / barTicks))
+    })
   }
 
-  /** Right-click on empty track space: its menu, and the spot it was opened on (ticks). */
+  const createEmptyAt = (ticks: number) => {
+    const id = crypto.randomUUID()
+    const next = addEmptyClip(clips, id, ticks, canvasTicks, barTicks)
+    if (next === clips) return
+    setClips(() => next)
+    select({ ids: [id], anchor: id })
+    setTimeRange(null)
+  }
+
+  // --- Group operations --------------------------------------------------------------------
+
+  const [groupColorAt, setGroupColorAt] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [groupMenuAt, setGroupMenuAt] = useState<{ group: Group; x: number; y: number } | null>(null)
+  const [createGroupMenuAt, setCreateGroupMenuAt] = useState<{ start: number; end: number; x: number; y: number } | null>(null)
+
+  /** Span for creating a group from the current selection (timeRange or multi-selected chords). */
+  const groupSpanFromSelection = (): { start: number; end: number } | null => {
+    if (timeRange && timeRange.end > timeRange.start) return timeRange
+    if (selectedClips.length > 0) {
+      const start = Math.min(...selectedClips.map((c) => c.start))
+      const end = Math.max(...selectedClips.map((c) => clipEnd(c)))
+      if (end > start) return { start, end }
+    }
+    return null
+  }
+
+  const makeGroup = (label: string, start: number, end: number, renameImmediately = false) => {
+    const id = crypto.randomUUID()
+    song.commit((s) => createGroup(s, id, label, start, end - start))
+    setSelectedGroupId(id)
+    setSelection(EMPTY_SELECTION)
+    setTimeRange(null)
+    if (renameImmediately) setRenamingGroupId(id)
+    announce(`Created group ${label}`)
+  }
+
+  const openCreateGroupPicker = (start: number, end: number, x: number, y: number) => {
+    setCreateGroupMenuAt({ start, end, x, y })
+  }
+
+  const createGroupMenuGroups = (start: number, end: number): ChordMenuGroup[] => [
+    GROUP_LABELS.map((l) => ({
+      id: l.kind,
+      label: l.label,
+      title: l.hint,
+      onSelect: () => makeGroup(l.label, start, end),
+    })),
+    [
+      {
+        id: 'other',
+        label: 'Custom name…',
+        title: 'Create a group and name it right away',
+        onSelect: () => makeGroup(OTHER_GROUP, start, end, true),
+      },
+    ],
+  ]
+
+  const duplicateGroupById = (id: string, atStart?: number) => {
+    const newId = crypto.randomUUID()
+    let createdId: string | null = null
+    song.commit((s) => {
+      const res = duplicateGroup(s, id, newId, () => crypto.randomUUID(), atStart)
+      if (!res) return s
+      createdId = res.groupId
+      return res.song
+    })
+    if (createdId) {
+      setSelectedGroupId(createdId)
+      announce('Duplicated group')
+    }
+  }
+
+  const loopGroup = (g: Group) => {
+    setLoopRange({ start: g.start, end: groupEnd(g) })
+    setLoop(true)
+    setPlayhead(g.start)
+    if (isPlaying) seekPlayback(g.start)
+    announce(`Looping ${g.name}`)
+  }
+
+  const groupMenuGroups = (g: Group): ChordMenuGroup[] => [
+    [
+      { id: 'loop', label: 'Loop this group', title: 'Set the ruler loop bracket around this group', onSelect: () => loopGroup(g) },
+      {
+        id: 'fill-prog',
+        label: 'Fill with progression…',
+        title: `Load a progression into ${g.name}'s bars`,
+        onSelect: () => {
+          setSelectedGroupId(g.id)
+          setBrowsing(true)
+        },
+      },
+    ],
+    [
+      { id: 'rename', label: 'Rename', onSelect: () => setRenamingGroupId(g.id) },
+      {
+        id: 'color',
+        label: 'Color…',
+        onSelect: () => groupMenuAt && setGroupColorAt({ id: g.id, x: groupMenuAt.x, y: groupMenuAt.y }),
+      },
+      { id: 'duplicate', label: 'Duplicate', shortcut: DUPLICATE_KEY, title: 'Independent copy of this group and its chords', onSelect: () => duplicateGroupById(g.id) },
+    ],
+    [
+      {
+        id: 'ungroup',
+        label: 'Ungroup',
+        title: 'Remove the group frame and keep all chords on the timeline',
+        onSelect: () => {
+          song.commit((s) => ungroup(s, g.id))
+          setSelectedGroupId(null)
+          announce(`Ungrouped ${g.name}`)
+        },
+      },
+      {
+        id: 'delete',
+        label: 'Delete group & chords',
+        shortcut: IS_MAC ? '⌫' : 'Del',
+        danger: true,
+        onSelect: () => {
+          song.commit((s) => deleteGroupWithChords(s, g.id))
+          setSelectedGroupId(null)
+          announce(`Deleted ${g.name}`)
+        },
+      },
+    ],
+  ]
+
+  // --- Decoupled Bass & Drums clip operations ----------------------------------------------
+
+  const [instMenuAt, setInstMenuAt] = useState<{ kind: InstTrackKind; id: string; x: number; y: number; atTick: number } | null>(null)
+
+  const editBassClips = (fn: (list: BassClip[]) => BassClip[], gesture = false) => {
+    const apply = (s: Song): Song => {
+      const current = materializeSpans(effectiveBassClips(s), () => crypto.randomUUID())
+      const next = fn(current)
+      if (next === current) return s
+      const maxEnd = next.reduce((m, c) => Math.max(m, c.start + c.length), 0)
+      return ensureBars({ ...s, bassClips: next }, Math.ceil(maxEnd / barTicks))
+    }
+    if (gesture) song.updateGesture(apply)
+    else song.commit(apply)
+  }
+
+  const editDrumClips = (fn: (list: DrumClip[]) => DrumClip[], gesture = false) => {
+    const apply = (s: Song): Song => {
+      const current = materializeSpans(effectiveDrumClips(s), () => crypto.randomUUID())
+      const next = fn(current)
+      if (next === current) return s
+      const maxEnd = next.reduce((m, c) => Math.max(m, c.start + c.length), 0)
+      return ensureBars({ ...s, drumClips: next }, Math.ceil(maxEnd / barTicks))
+    }
+    if (gesture) song.updateGesture(apply)
+    else song.commit(apply)
+  }
+
+  const selectInstClip = (kind: InstTrackKind, id: string) => {
+    // Materialize if clicking an implicit full-song clip so it has a stable id for editing.
+    let realId = id
+    if (id.startsWith('__implicit_')) {
+      const fresh = crypto.randomUUID()
+      realId = fresh
+      if (kind === 'bass') editBassClips((list) => list.map((c, i) => (i === 0 ? { ...c, id: fresh } : c)))
+      else editDrumClips((list) => list.map((c, i) => (i === 0 ? { ...c, id: fresh } : c)))
+    }
+    setSelectedInstRef({ kind, id: realId })
+    setSelection(EMPTY_SELECTION)
+    setSelectedGroupId(null)
+    setDockTab('instruments')
+  }
+
+  const addInstClip = (kind: InstTrackKind, atTick: number) => {
+    const id = crypto.randomUUID()
+    if (kind === 'bass') {
+      editBassClips((list) =>
+        addSpanClip(list, atTick, barTicks, canvasTicks, (start, length) => ({
+          id,
+          start,
+          length,
+          sound: groove.bass.sound,
+          pattern: groove.bass.pattern,
+        })),
+      )
+    } else {
+      editDrumClips((list) =>
+        addSpanClip(list, atTick, barTicks, canvasTicks, (start, length) => ({
+          id,
+          start,
+          length,
+          pattern: groove.drums.pattern,
+        })),
+      )
+    }
+    setSelectedInstRef({ kind, id })
+    setDockTab('instruments')
+  }
+
+  const splitInstClip = (kind: InstTrackKind, id: string, atTick?: number) => {
+    const newId = crypto.randomUUID()
+    const snapBar = (c: { start: number; length: number }) => {
+      const raw = atTick ?? c.start + c.length / 2
+      const bar = Math.round(raw / barTicks) * barTicks
+      return bar > c.start && bar < c.start + c.length ? bar : Math.round(c.start + c.length / 2)
+    }
+    if (kind === 'bass') {
+      editBassClips((list) => {
+        const target = list.find((x) => x.id === id) ?? list[0]
+        return target ? splitSpanClip(list, target.id, snapBar(target), newId) : list
+      })
+    } else {
+      editDrumClips((list) => {
+        const target = list.find((x) => x.id === id) ?? list[0]
+        return target ? splitSpanClip(list, target.id, snapBar(target), newId) : list
+      })
+    }
+  }
+
+  const duplicateInstClip = (kind: InstTrackKind, id: string) => {
+    const newId = crypto.randomUUID()
+    if (kind === 'bass') {
+      editBassClips((list) => {
+        const target = list.find((x) => x.id === id) ?? list[0]
+        return (target && duplicateSpanClip(list, target.id, newId, canvasTicks)) || list
+      })
+    } else {
+      editDrumClips((list) => {
+        const target = list.find((x) => x.id === id) ?? list[0]
+        return (target && duplicateSpanClip(list, target.id, newId, canvasTicks)) || list
+      })
+    }
+  }
+
+  const removeInstClip = (kind: InstTrackKind, id: string) => {
+    if (kind === 'bass') editBassClips((list) => list.filter((c) => c.id !== id && !id.startsWith('__implicit_')))
+    else editDrumClips((list) => list.filter((c) => c.id !== id && !id.startsWith('__implicit_')))
+    if (selectedInstRef?.id === id) setSelectedInstRef(null)
+  }
+
+  const instMenuGroups = (kind: InstTrackKind, id: string, atTick: number): ChordMenuGroup[] => [
+    [
+      { id: 'split', label: 'Split clip here', onSelect: () => splitInstClip(kind, id, atTick) },
+      { id: 'duplicate', label: 'Duplicate', shortcut: DUPLICATE_KEY, onSelect: () => duplicateInstClip(kind, id) },
+    ],
+    [
+      {
+        id: 'delete',
+        label: 'Delete clip',
+        shortcut: IS_MAC ? '⌫' : 'Del',
+        danger: true,
+        title: 'Remove this clip (leaves silence in its place)',
+        onSelect: () => removeInstClip(kind, id),
+      },
+    ],
+  ]
+
+  // --- Right-click empty space & Chord menu ------------------------------------------------
+
   const [spaceMenu, setSpaceMenu] = useState<{ ticks: number; x: number; y: number } | null>(null)
   const spaceMenuGroups = (ticks: number): ChordMenuGroup[] => {
-    const fill = fillSpace(clips, ticks, totalTicks)
+    const fill = fillSpace(clips, ticks, totalSongTicks)
     const filler = fill && clips.find((c) => c.id === fill.id)
     const fillerName = filler?.chord ? chordName(filler.chord) : 'the empty spot'
+    const rangeForGroup =
+      timeRange && timeRange.end > timeRange.start
+        ? timeRange
+        : { start: Math.floor(ticks / barTicks) * barTicks, end: Math.min(canvasTicks, (Math.floor(ticks / barTicks) + 4) * barTicks) }
+    const canGroup = canPlaceGroup(groups, rangeForGroup.start, rangeForGroup.end - rangeForGroup.start)
     return [
       [
         {
+          id: 'create-group',
+          label: timeRange ? 'Create group from highlight…' : 'Create group here…',
+          disabled: !canGroup,
+          title: canGroup ? 'Wrap this span in a named, movable group' : 'Overlaps an existing group',
+          onSelect: () => spaceMenu && openCreateGroupPicker(rangeForGroup.start, rangeForGroup.end, spaceMenu.x, spaceMenu.y),
+        },
+        {
+          id: 'add-spot',
+          label: 'Add blank chord here',
+          title: 'Insert an empty spot at this bar to pick a chord for',
+          onSelect: () => createEmptyAt(ticks),
+        },
+        {
           id: 'fill',
-          label: 'Fill space',
+          label: fill ? `Extend ${fillerName} over gap` : 'Extend chord over gap',
           disabled: !fill,
-          title: fill ? `Stretch ${fillerName} to fill this space` : 'Add a chord first',
+          title: fill ? `Stretch ${fillerName} to fill this empty space` : 'Add a chord first',
           onSelect: () => {
             if (!fill) return
             setClips(() => fill.clips)
@@ -661,17 +939,14 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     ]
   }
 
-  /** Double (2) or Half (0.5) the selected chords' lengths; the chords after them slide along (scaleClips). */
   const scaleSelected = (factor: number) => {
-    const next = scaleClips(clips, selectedIds, factor, totalTicks)
+    const next = scaleClips(clips, selectedIds, factor, totalSongTicks)
     if (!next) return
     setClips(() => next)
     announce(`${chordsWord(selectedIds)}: ${factor > 1 ? 'double' : 'half'} length`)
   }
 
-  /** The chord menu: where it's open (viewport pixels), or null. It acts on the selection. */
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
-  /** Right-click or ⋯ on a chord: acts on the selection, or on that chord if it isn't selected. */
   const openChordMenu = (clip: Clip, x: number, y: number) => {
     if (!selectedIds.includes(clip.id)) selectOnly(clip.id)
     setMenuAt({ x, y })
@@ -684,212 +959,34 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     announce(`Deleted ${chordsWord(selectedIds)}`)
   }
 
-  /**
-   * Edit another section: its chords show on the track, and the selection and chord details
-   * start fresh. Playback keeps going, now with this section's chords and instruments.
-   */
-  const switchSection = (id: string) => {
-    if (id === sectionId) return
-    setStoredSection(id)
-    setSelection(EMPTY_SELECTION)
-    setInspectedId(null)
-    setMenuAt(null)
+  // --- Undo / Redo -------------------------------------------------------------------------
+
+  const undo = () => {
+    if (!song.canUndo) return
+    song.undo()
+    announce('Undone')
+  }
+  const redo = () => {
+    if (!song.canRedo) return
+    song.redo()
+    announce('Redone')
   }
 
-  /** "+ Section": a new, empty section with this one's instruments and length; you go straight to it. */
-  const newSection = (label: string) => {
-    const id = crypto.randomUUID()
-    song.commit((s) => addSection(s, id, label, sectionId))
-    switchSection(id)
-    return id
-  }
-
-  /** "Make a new section from this": an independent copy to change, opened right away. */
-  const forkSection = (id: string) => {
-    const copyId = crypto.randomUUID()
-    song.commit((s) => copySection(s, id, copyId))
-    switchSection(copyId)
-  }
-
-  /** Delete a section (undoable). Deleting the one being edited opens its neighbor. */
-  const deleteSection = (id: string) => {
-    if (sections.length <= 1) return
-    if (id === sectionId) {
-      const i = sections.findIndex((s) => s.id === id)
-      switchSection((sections[i - 1] ?? sections[i + 1]).id)
-    }
-    song.commit((s) => removeSection(s, id))
-  }
-
-  // --- The song timeline: blocks are where sections play in the song ---------------------------
-
-  /** Click a block: select it (Shift range, ⌘/Ctrl toggle) and edit its section. */
-  const clickBlock = (id: string, mods: ClickMods = { shift: false, toggle: false }) => {
-    const block = spans.find((b) => b.id === id)
-    if (!block) return
-    setBlockSelection(clickSelect(blockSelection, spans, id, mods))
-    setSelection(EMPTY_SELECTION)
-    switchSection(block.section)
-  }
-
-  /** The selected blocks' sections in song order (what a copy of them plays). */
-  const sectionsOf = (ids: string[]) => arrangement.filter((b) => ids.includes(b.id)).map((b) => b.section)
-
-  /** A drop on the song timeline: a section added, blocks moved, or copied (linked). The result is selected. */
-  const dropOnSong = ({ source, gap, copy }: BlockDrag & { gap: number }) => {
-    announce(doneLabel(describeBlockDrop(source, gap, arrangement, sectionNameOf, { copy })))
-    if (source.kind === 'move' && !copy) {
-      song.commit((s) => moveBlocks(s, source.ids, gap))
-      setBlockSelection({ ids: source.ids, anchor: source.ids[0] })
-      return
-    }
-    const sectionIds = source.kind === 'add' ? [source.section] : sectionsOf(source.ids)
-    const newIds = sectionIds.map(() => crypto.randomUUID())
-    song.commit((s) => insertBlocks(s, gap, sectionIds, newIds))
-    setBlockSelection({ ids: newIds, anchor: newIds[0] })
-    setSelection(EMPTY_SELECTION)
-  }
-
-  /** "Add every section in order": the empty song's quick start. */
-  const addEverySection = () => {
-    const newIds = sections.map(() => crypto.randomUUID())
-    song.commit((s) => insertBlocks(s, s.arrangement.length, sections.map((x) => x.id), newIds))
-  }
-
-  /** ⌘D on blocks: linked copies right after them, selected. */
-  const duplicateSelectedBlocks = () => {
-    const newIds = selectedBlocks.map(() => crypto.randomUUID())
-    song.commit((s) => duplicateBlocks(s, selectedBlocks, newIds))
-    setBlockSelection({ ids: newIds, anchor: newIds[0] })
-    announce(`Duplicated ${blocksWord(selectedBlocks)}`)
-  }
-
-  /** Delete on blocks: out of the song (the sections stay). */
-  const removeSelectedBlocks = () => {
-    song.commit((s) => removeBlocks(s, selectedBlocks))
-    setBlockSelection(EMPTY_SELECTION)
-    announce(`Removed ${blocksWord(selectedBlocks)} from the song`)
-  }
-
-  /** A section's name on screen, by id. */
-  const sectionNameOf = (id: string) => sectionName(sectionOf(song.value, id))
-  /** Words for some blocks: "Chorus", "2 parts". */
-  const blocksWord = (ids: string[]) => {
-    const one = ids.length === 1 ? spans.find((b) => b.id === ids[0]) : undefined
-    return one ? sectionNameOf(one.section) : `${ids.length} parts`
-  }
-
-  /** ←/→ with blocks selected: the previous/next block, edited like a click. */
-  const stepBlock = (dir: -1 | 1, focusedId?: string) => {
-    const from =
-      focusedId ?? (blockSelection.anchor && selectedBlocks.includes(blockSelection.anchor) ? blockSelection.anchor : selectedBlocks[0])
-    const next = spans[spans.findIndex((b) => b.id === from) + dir]
-    if (!next) return
-    clickBlock(next.id)
-    // Focus follows the selection when the keyboard is in the song (one Tab stop, roving).
-    if (focusedId) focusItem('block', next.id)
-  }
-
-  /** ⌥←/→ (Ctrl on Windows) with blocks selected: move them one place. */
-  const nudgeBlocks = (dir: -1 | 1) => {
-    const gap = stepGap(song.value, selectedBlocks, dir)
-    if (gap === null) return
-    announce(doneLabel(describeBlockDrop({ kind: 'move', ids: selectedBlocks }, gap, arrangement, sectionNameOf)))
-    song.commit((s) => moveBlocks(s, selectedBlocks, gap))
-  }
-
-  /** "Make a new section from this" on a block: it plays an independent copy, opened to edit. */
-  const forkSelectedBlock = (id: string) => {
-    const copyId = crypto.randomUUID()
-    song.commit((s) => forkBlock(s, id, copyId))
-    switchSection(copyId)
-  }
-
-  /** The block menu (right-click / ⋯): where it's open, or null. It acts on the selected blocks. */
-  const [blockMenuAt, setBlockMenuAt] = useState<{ x: number; y: number } | null>(null)
-  /** Right-click selects an unselected block first (without opening its section: "Edit this section" does). */
-  const openBlockMenu = (id: string, x: number, y: number) => {
-    if (!selectedBlocks.includes(id)) {
-      setBlockSelection({ ids: [id], anchor: id })
-      setSelection(EMPTY_SELECTION)
-    }
-    setBlockMenuAt({ x, y })
-  }
-  const blockMenuGroups = (): ChordMenuGroup[] => {
-    const one = selectedBlocks.length === 1 ? spans.find((b) => b.id === selectedBlocks[0]) : undefined
-    const needOne = 'Select one part of the song'
-    return [
-      [
-        {
-          id: 'edit',
-          label: 'Edit this section',
-          disabled: !one,
-          title: one ? 'Show its chords on the track' : needOne,
-          onSelect: () => one && switchSection(one.section),
-        },
-      ],
-      [
-        { id: 'duplicate', label: 'Duplicate', shortcut: DUPLICATE_KEY, title: 'Play it again right after (the same music)', onSelect: duplicateSelectedBlocks },
-        {
-          id: 'fork',
-          label: 'Make a new section from this',
-          disabled: !one,
-          title: one ? 'This part plays an independent copy you can change; the other repeats stay as they are' : needOne,
-          onSelect: () => one && forkSelectedBlock(one.id),
-        },
-      ],
-      [
-        {
-          id: 'remove',
-          label: 'Remove from song',
-          shortcut: IS_MAC ? '⌫' : 'Del',
-          danger: true,
-          title: 'The section stays (in the chips above)',
-          onSelect: removeSelectedBlocks,
-        },
-      ],
-    ]
-  }
-  const blockMenuTitle =
-    selectedBlocks.length === 1 ? sectionName(sectionOf(song.value, spans.find((b) => b.id === selectedBlocks[0])?.section ?? '')) : `${selectedBlocks.length} parts`
-
-  /** Undo/redo for the whole song. A step that changes another section opens it first, so no change happens off screen. */
-  const showStep = (to: Song | undefined) => {
-    if (!to) return false
-    const show = changedSection(song.value, to, sectionId)
-    if (show !== sectionId) switchSection(show)
-    return true
-  }
-  const undo = () => showStep(song.previous) && (song.undo(), announce('Undone'))
-  const redo = () => showStep(song.next) && (song.redo(), announce('Redone'))
-
-  // Clicking anywhere non-interactive deselects, like a typical editor. Clips handle
-  // their own selection; palette chords act on the selection (replace), and controls
-  // (buttons, inputs, ruler) shouldn't drop it.
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
       if (e.target instanceof Element && e.target.closest(KEEPS_SELECTION)) return
-      setSelection(EMPTY_SELECTION)
-      setBlockSelection(EMPTY_SELECTION)
+      clearSelection()
     }
     window.addEventListener('pointerdown', onPointerDown)
     return () => window.removeEventListener('pointerdown', onPointerDown)
-  }, [setSelection])
+  }, [clearSelection])
 
-  /**
-   * Click a clip: plain click selects it (opening the inspector) and plays it; Shift
-   * extends a range from the anchor, ⌘/Ctrl adds or removes it. The playhead stays put:
-   * opening a chord to work on it shouldn't jump the song (move it with the ruler).
-   */
   const selectClip = (clip: Clip, mods: ClickMods = { shift: false, toggle: false }) => {
+    setTimeRange(null)
     select(clickSelect(selection, clips, clip.id, mods))
     if (!isPlaying && clip.chord) previewChord(clip.chord)
   }
 
-  /**
-   * Select the clip before/after the focused chord (keyboard in the track: focus moves with it),
-   * else the anchor; returns false if there's neither.
-   */
   const stepSelection = (dir: -1 | 1, focusedId?: string) => {
     if (selectedIds.length === 0 && !focusedId) return false
     const from = focusedId ?? (selection.anchor && selectedIds.includes(selection.anchor) ? selection.anchor : selectedIds[0])
@@ -897,23 +994,21 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     const next = sorted[sorted.findIndex((c) => c.id === from) + dir]
     if (next) {
       selectClip(next)
-      if (focusedId) focusItem('clip', next.id)
+      if (focusedId) focusItem(next.id)
     }
     return true
   }
 
   const nudgePlayhead = (dir: -1 | 1) => {
     const target = stepGrid(playheadPos, dir, gridTicks || TICKS_PER_BEAT / 4, barTicks)
-    if (target >= 0 && target < totalTicks) seek(target)
+    if (target >= 0 && target < totalSongTicks) seek(target)
   }
 
-  /** Every chord on the track (except one clip's own): what a new chord's octave is fitted to. */
   const otherChords = (exceptId?: string) =>
     chordClips(sortedClips)
       .filter((c) => c.id !== exceptId)
       .map((c) => c.chord)
 
-  /** Change the chords of clips `ids` (one undo step) and play the first result. */
   const editChords = (ids: string[], update: (chord: Chord) => Chord) => {
     const first = chordClips(sortedClips).find((c) => ids.includes(c.id))
     if (!first) return
@@ -921,18 +1016,22 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     if (!isPlaying) previewChord(update(first.chord))
   }
 
-  /**
-   * Set the inspected clip's chord (one undo step). A fresh chord (typed, an idea, built
-   * on the keyboard) is moved to the octave nearest the other chords (its inversion is kept), like a chord dragged in; edits of
-   * the current chord (notes, bass, inversion, flavor) keep its voicing.
-   */
   const setInspectedChord = (clip: Clip, chord: Chord, fresh = false) => {
     const voiced = fresh ? fitOctave(chord, otherChords(clip.id)) : chord
     setClips((c) => c.map((x) => (x.id === clip.id ? { ...x, chord: voiced } : x)))
   }
 
-  /** Inversion up/down (↑/↓, the notes bar): the selected chords, or all when nothing is selected. They move together: if any can't, none do. */
+  const octaveTargets = chordClips(selectedClips.length > 0 ? selectedClips : sortedClips)
   const canInvertAll = (dir: 1 | -1) => octaveTargets.length > 0 && octaveTargets.every((c) => canInvert(c.chord, dir))
+  const voicingScope =
+    octaveTargets.length === 0
+      ? 'No chords yet'
+      : selectedClips.length === 0
+        ? `All ${octaveTargets.length} chord${octaveTargets.length === 1 ? '' : 's'}`
+        : selectedClips.length === 1
+          ? chordName(octaveTargets[0]!.chord)
+          : `${selectedClips.length} selected chords`
+
   const invertChords = (dir: 1 | -1) => {
     if (!canInvertAll(dir)) return
     announce(`${voicingScope}: ${dir > 0 ? 'higher' : 'lower'} inversion`)
@@ -942,9 +1041,13 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     )
   }
 
-  /** The clips octave shifts apply to: the selection, or the whole track when nothing is selected. */
-  const octaveTargets = chordClips(selectedClips.length > 0 ? selectedClips : sortedClips)
-  /** Every target chord an octave up/down, or null if any of them would leave the range (they move together). */
+  const invertSingleClip = (id: string, dir: 1 | -1) => {
+    const target = clips.find((c) => c.id === id)
+    if (!target?.chord || !canInvert(target.chord, dir)) return
+    announce(`${chordName(target.chord)}: ${dir > 0 ? 'higher' : 'lower'} inversion`)
+    editChords([id], (c) => invert(c, dir))
+  }
+
   const octaveShifted = (dir: 1 | -1) => {
     const moved = octaveTargets.map((c) => shiftOctave(c.chord, dir))
     return moved.length > 0 && moved.every((c) => c !== null) ? moved : null
@@ -958,22 +1061,29 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     if (!isPlaying) previewChord(moved[0]!)
   }
 
-  /** The rows of the chord menu, for whoever is selected. Disabled rows say why in their tooltip. */
   const chordMenuGroups = (): ChordMenuGroup[] => {
     const one = selectedClips.length === 1 ? selectedClips[0] : null
     const withChords = selectedClips.filter((c) => c.chord)
     const showTab = (tab: InspectorTab) => {
       if (!one) return
-      setInspectorTab(tab)
+      setTab(tab)
     }
     const needOne = 'Select one chord to see its ideas'
-    const invertable = (dir: 1 | -1) =>
-      withChords.length > 0 && withChords.every((c) => c.chord && canInvert(c.chord, dir))
+    const invertable = (dir: 1 | -1) => withChords.length > 0 && withChords.every((c) => c.chord && canInvert(c.chord, dir))
     const shiftable = (dir: 1 | -1) => withChords.length > 0 && withChords.every((c) => c.chord && shiftOctave(c.chord, dir))
-    const canDouble = scaleClips(clips, selectedIds, 2, totalTicks) !== null
-    const canHalve = scaleClips(clips, selectedIds, 0.5, totalTicks) !== null
+    const canDouble = scaleClips(clips, selectedIds, 2, totalSongTicks) !== null
+    const canHalve = scaleClips(clips, selectedIds, 0.5, totalSongTicks) !== null
+    const selSpan = groupSpanFromSelection()
+    const canGroupSel = selSpan !== null && canPlaceGroup(groups, selSpan.start, selSpan.end - selSpan.start)
     return [
       [
+        {
+          id: 'create-group',
+          label: 'Create group…',
+          disabled: !canGroupSel,
+          title: canGroupSel ? 'Wrap these chords in a movable group' : 'Overlaps an existing group',
+          onSelect: () => selSpan && menuAt && openCreateGroupPicker(selSpan.start, selSpan.end, menuAt.x, menuAt.y),
+        },
         { id: 'ideas', label: 'Ideas for this spot', disabled: !one, title: one ? undefined : needOne, onSelect: () => showTab('ideas') },
         {
           id: 'variations',
@@ -994,9 +1104,7 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
           id: 'double',
           label: 'Double length',
           disabled: !canDouble,
-          title: canDouble
-            ? 'Twice as long; the chords after slide along'
-            : 'No room: the chords after would run off the end (make the track longer under Length)',
+          title: canDouble ? 'Twice as long; the chords after slide along' : 'No room: make the song longer first',
           onSelect: () => scaleSelected(2),
         },
         {
@@ -1021,79 +1129,62 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     ]
   }
   const menuTitle =
-    selectedClips.length === 1
-      ? (selectedClips[0]!.chord ? chordName(selectedClips[0]!.chord) : 'Empty spot')
-      : `${selectedClips.length} chords`
+    selectedClips.length === 1 ? (selectedClips[0]!.chord ? chordName(selectedClips[0]!.chord) : 'Empty spot') : `${selectedClips.length} chords`
 
-  /** Who the inversion and octave keys act on, in words (what's announced). */
-  const voicingScope =
-    octaveTargets.length === 0
-      ? 'No chords yet'
-      : selectedClips.length === 0
-        ? `All ${octaveTargets.length} chord${octaveTargets.length === 1 ? '' : 's'}`
-        : selectedClips.length === 1
-          ? chordName(octaveTargets[0]!.chord)
-          : `${selectedClips.length} selected chords`
-
-  /** Re-voice the selection (2+ clips) or the whole track so chords move as little as possible. */
+  const smoothTargets = chordClips(selectedClips.length > 1 ? selectedClips : sortedClips)
   const smoothen = () => {
-    const target = chordClips(selectedClips.length > 1 ? selectedClips : sortedClips)
-    const voiced = smoothVoicing(target.map((c) => c.chord))
-    const byId = new Map(target.map((c, i) => [c.id, voiced[i]]))
+    const voiced = smoothVoicing(smoothTargets.map((c) => c.chord))
+    const byId = new Map(smoothTargets.map((c, i) => [c.id, voiced[i]]))
     setClips((c) => c.map((clip) => (byId.has(clip.id) ? { ...clip, chord: byId.get(clip.id)! } : clip)))
+    announce(`Smoothed voicing for ${selectedClips.length > 1 ? `${selectedClips.length} selected chords` : 'all chords'}`)
   }
 
-  /** The last progression used, so random picks don't repeat it. */
   const lastProgression = useRef<Progression | null>(null)
-  /**
-   * Take a progression's chords (in its scale), its instruments and tempo, or both: one undo
-   * step (songWithProgression: into the section being edited). New chords send the playhead back to the top; while playing it
-   * keeps playing (so progressions can be auditioned one after another): the restart happens
-   * once the new clips are scheduled.
-   */
-  const takeProgression = (prog: Progression, parts: ProgressionParts) => {
+  /** Active target range for Browse Progressions / Random: selected group, else highlighted time range, else whole song. */
+  const progressionRange = selectedGroup
+    ? { start: selectedGroup.start, end: groupEnd(selectedGroup) }
+    : timeRange && timeRange.end > timeRange.start
+      ? timeRange
+      : undefined
+  const outsideTargetHasChords = progressionRange
+    ? clips.some((c) => c.chord !== null && (clipEnd(c) <= progressionRange.start || c.start >= progressionRange.end))
+    : false
+
+  const takeProgression = (prog: Progression, parts: ProgressionParts, keepBpm = false) => {
     lastProgression.current = prog
     stopPreview()
     if (parts.chords) {
-      // The section's playhead goes back to the top; the song keeps playing if it plays.
-      if (sectionPlaying) restartRef.current = true
-      else if (!isPlaying && !songScope) stop()
-      setPlayhead(0)
-      clearSelection()
+      if (isPlaying) restartRef.current = true
+      else stop()
+      if (!progressionRange) setPlayhead(0)
+      setSelection(EMPTY_SELECTION)
     }
-    song.commit((s) => songWithProgression(s, sectionId, prog, parts))
+    song.commit((s) => songWithProgression(s, prog, parts, { range: progressionRange, keepBpm }))
   }
 
   const randomProgression = (instruments: boolean) =>
-    takeProgression(pickRandom(PROGRESSIONS, lastProgression.current), { chords: true, instruments })
+    takeProgression(pickRandom(PROGRESSIONS, lastProgression.current), { chords: true, instruments }, outsideTargetHasChords)
   const randomGroove = () => setGroove(applyGroove(groove, pickRandom(RANDOM_GROOVES, matchingGroove(groove))))
-  /** How long each chord sounds in a preview of several chords: a bar, capped so previews stay quick. */
+
   const previewSeconds = Math.min((barTicks / TICKS_PER_BEAT) * (60 / bpm), MAX_PREVIEW_SECONDS)
-  /**
-   * Hear a chord where it would sit in the inspected clip's spot (the chord before, it, the
-   * chord after), without touching the track. A fresh chord (an idea) is played in the
-   * octave it would be placed in. Like other previews, it waits while the track plays.
-   */
   const hearInContext = (clip: Clip, chord: Chord, fresh = false) => {
     if (isPlaying) return
     const voiced = fresh ? fitOctave(chord, otherChords(clip.id)) : chord
     previewProgression(inContext(spotOf(clip.id), voiced), previewSeconds)
   }
 
+  // --- Global Keyboard Shortcuts -----------------------------------------------------------
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target
       const typing = (t instanceof HTMLInputElement && t.type !== 'range') || t instanceof HTMLSelectElement
       if (typing) return
-      // The sessions window and the progression browser are modal: they handle their own keys.
       if (document.querySelector('.modal-backdrop, .chord-menu')) return
-      // Dropdowns and sliders handle their own keys (arrows, Enter, Esc), but Space
-      // still plays/pauses so changes can be heard without leaving them.
       if (t instanceof Element && t.closest('.dropdown, input[type="range"]') && e.key !== ' ') return
       const shortcut = shortcutFor(e)
       if (!shortcut) return
       e.preventDefault()
-      // A focused button would also "click" on Space; drop focus so only the shortcut runs.
       if (e.target instanceof HTMLButtonElement) e.target.blur()
       switch (shortcut.type) {
         case 'undo':
@@ -1106,7 +1197,6 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
           return stop()
         case 'step': {
           const focused = focusedItem()
-          if (focused?.kind === 'block' || (!focused && blocksActive)) return stepBlock(shortcut.dir, focused?.id)
           if (!stepSelection(shortcut.dir, focused?.id)) nudgePlayhead(shortcut.dir)
           return
         }
@@ -1117,54 +1207,59 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
         case 'toggleLoop':
           return setLoop((l) => !l)
         case 'toggleMetronome':
+          ensureAudio()
           return setMetronomeOn((m) => !m)
         case 'remove':
-          return blocksActive ? removeSelectedBlocks() : removeSelected()
+          if (selectedGroup) {
+            song.commit((s) => deleteGroupWithChords(s, selectedGroup.id))
+            setSelectedGroupId(null)
+            return
+          }
+          if (selectedInstRef) return removeInstClip(selectedInstRef.kind, selectedInstRef.id)
+          return removeSelected()
         case 'deselect':
-          setBlockSelection(EMPTY_SELECTION)
           return clearSelection()
         case 'selectAll':
-          return blocksActive ? setBlockSelection(selectAll(spans, blockSelection)) : select(selectAll(clips, selection))
+          return select(selectAll(clips, selection))
         case 'duplicate':
-          return blocksActive ? duplicateSelectedBlocks() : duplicateSelected()
+          if (selectedGroup) return duplicateGroupById(selectedGroup.id)
+          if (selectedInstRef) return duplicateInstClip(selectedInstRef.kind, selectedInstRef.id)
+          return duplicateSelected()
         case 'nudge':
-          return blocksActive ? nudgeBlocks(shortcut.dir) : nudgeSelected(shortcut.dir)
+          return nudgeSelected(shortcut.dir)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  /** "+ New": an empty spot in the first free space (see addNextEmptyClip), selected so its ideas show. */
   const newChord = () => {
     const id = crypto.randomUUID()
-    const next = addNextEmptyClip(clips, id, totalTicks, barTicks)
+    const next = addNextEmptyClip(clips, id, totalSongTicks, barTicks)
     if (!next) return
     setClips(() => next)
     select({ ids: [id], anchor: id })
   }
 
   const trackRef = useRef<HTMLDivElement>(null)
-  /** The progression browser: open from its trigger or the empty track's "Start from a progression". */
   const [browsing, setBrowsing] = useState(false)
   const browseTrigger = useRef<HTMLButtonElement>(null)
   const closeBrowser = () => {
     setBrowsing(false)
     browseTrigger.current?.focus()
   }
-  /** The drop plan for a drag of clips on the track. Option/Ctrl turns a move into a copy, live, as in a DAW. */
+
   const plan = (d: DragState) =>
-    d.overTicks === null ? null : planDrop(clips, { ...d.held, copy: d.copy }, d.overTicks, totalTicks, d.free ? 0 : gridTicks, barTicks)
+    d.overTicks === null ? null : planDrop(clips, { ...d.held, copy: d.copy }, d.overTicks, canvasTicks, d.free ? 0 : gridTicks, barTicks)
 
   const { drag, begin: beginDrag } = useChordDrag({
     trackRef,
-    totalTicks,
+    totalTicks: canvasTicks,
     onDrop: (d) => {
       const result = plan(d)
       if (!result) return
       setClips(() => result.clips)
       announce(doneLabel(describeDrop({ ...d.held, copy: d.copy }, result, true, clips)))
-      // The dropped clip(s) end up selected, so the panel shows the chord just placed.
       select({ ids: result.placedIds, anchor: result.placedId })
       const placed = result.clips.find((c) => c.id === result.placedId)?.chord ?? d.held.chord
       if (placed) previewChord(placed)
@@ -1180,29 +1275,19 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
   const dropLabel = drag ? describeDrop({ ...drag.held, copy: drag.copy }, preview, isOverTrack, clips) : null
   const dragHue = (drag?.held.chord && rootDegree(drag.held.chord, tonic, mode)) ?? undefined
 
-  /**
-   * Home is context, not content: changing it re-labels the chords (colors, numerals,
-   * fit) and never changes them. Moving them is offered right after (moveChordsHome).
-   * Repeated changes keep offering a move from the home the chords were written in.
-   */
   const changeHome = (to: Home) => {
     if (to.tonic === tonic && to.mode === mode) return
     const from = activeOffer ? activeOffer.from : { tonic, mode }
     song.commit((s) => ({ ...s, ...to }))
-    setHomeOffer(songHasChords(song.value) ? { from, to, sections } : null)
+    setHomeOffer(songHasChords(song.value) ? { from, to, clips } : null)
   }
 
-  /**
-   * Use a key detected from the chords (one undo step). Only a re-label: the chords are
-   * already in that key, so no offer to move them (and any earlier offer goes away).
-   */
   const applyDetectedKey = (to: Home) => {
     if (to.tonic === tonic && to.mode === mode) return
     song.commit((s) => ({ ...s, ...to }))
     setHomeOffer(null)
   }
 
-  /** Move every section's chords from the home they were written in to the current one (one undo step). */
   const moveChordsHome = () => {
     if (!activeOffer) return
     const { from, to } = activeOffer
@@ -1211,52 +1296,57 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
   }
 
   const changeBars = (n: number) => {
-    track.commit((t) => ({ ...t, bars: n, clips: fitToLength(t.clips, n * sigBarTicks(t.sig)) }))
+    song.commit((s) => setSongBars(s, n))
+    if (n <= 8 && viewStart === 0 && Math.abs(visibleBars - bars) < 0.25) {
+      setView({ start: 0, end: n })
+    }
   }
 
-  /** Changing time signature stretches every section's chords with the bars, so one chord per bar stays one per bar. */
   const changeSig = (next: TimeSignature) => {
     const factor = sigBarTicks(next) / barTicks
     song.commit((s) => rescaleSong(s, next))
-    // Keep the playhead at the same spot in the music (also while playing). Not via
-    // seek(): that clamps to the old track length.
     const scaled = Math.round(playheadPos * factor)
-    const songScaled = Math.round(songPos * factor)
     setPlayhead(scaled)
-    setSongPlayhead(songScaled)
-    if (isPlaying) seekPlayback(songScope ? songScaled : scaled)
+    if (loopRange) setLoopRange({ start: Math.round(loopRange.start * factor), end: Math.round(loopRange.end * factor) })
+    if (isPlaying) seekPlayback(scaled)
   }
 
+  const subExportScope = selectedGroup
+    ? { label: selectedGroup.name, range: { start: selectedGroup.start, end: groupEnd(selectedGroup) } }
+    : activeLoopRange
+      ? { label: 'Loop range', range: activeLoopRange }
+      : null
 
-  /**
-   * Export the song or the edited section as MIDI (at once) or audio (rendered, with progress
-   * and Cancel), named after the session ("My song - Chorus - Bass.wav").
-   */
   async function exportMusic({ format, scope, parts, stem }: ExportChoice) {
-    const whole = scope === 'song'
-    const segments = whole ? songSegs : sectionSegs
+    const useSub = scope === 'section' && subExportScope !== null
+    const exportRange = useSub ? subExportScope.range : undefined
+    const exportSegs = songSegments(song.value, exportRange)
     const name = exportFileName({
       session: sessions.currentName,
-      section: whole || sections.length < 2 ? undefined : sectionName(section),
+      section: useSub ? subExportScope.label : undefined,
       part: stem ? PART_LABELS[parts[0]] : undefined,
       ext: format === 'wav' ? 'wav' : 'mid',
     })
     if (format === 'midi') {
-      const markers = whole ? spans.map((b) => ({ tick: b.start, text: sectionName(sections.find((s) => s.id === b.section)!) })) : []
-      downloadMidi({ segments, markers, bpm, sig, parts }, name)
+      const markers = useSub
+        ? []
+        : groups.map((g) => ({ tick: g.start, text: g.name }))
+      downloadMidi({ segments: exportSegs, markers, bpm, sig, parts }, name)
       return
     }
-    if (renderAbort.current) return // one render at a time
+    if (renderAbort.current) return
     const abort = new AbortController()
     renderAbort.current = abort
     setExportJob({ name, progress: 0 })
     try {
       const rendered = await renderAudio(
-        { segments, sig, bpm, parts },
+        { segments: exportSegs, sig, bpm, parts },
         {
           signal: abort.signal,
-          // Only a new whole percent re-renders.
-          onProgress: (f) => setExportJob((job) => (job && !job.failed && Math.floor(f * 100) !== Math.floor(job.progress * 100) ? { ...job, progress: f } : job)),
+          onProgress: (f) =>
+            setExportJob((job) =>
+              job && !job.failed && Math.floor(f * 100) !== Math.floor(job.progress * 100) ? { ...job, progress: f } : job,
+            ),
         },
       )
       downloadFile(renderedWav(rendered) as BlobPart, 'audio/wav', name)
@@ -1270,178 +1360,103 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
     }
   }
 
-  /** Cancel the running render, or dismiss a failed one. */
   const cancelExport = () => {
     renderAbort.current?.abort()
     renderAbort.current = null
     setExportJob(null)
   }
 
+  const selSpan = groupSpanFromSelection()
+  const canCreateGroupNow = selSpan !== null && canPlaceGroup(groups, selSpan.start, selSpan.end - selSpan.start)
+  const barChoiceValues = BAR_OPTIONS.includes(bars as (typeof BAR_OPTIONS)[number]) ? BAR_OPTIONS : [...BAR_OPTIONS, bars].sort((a, b) => a - b)
+
   return (
-    <main>
-      {/* Row 1, the song: which session, its key, tempo and timing, and the way out (MIDI). */}
-      <header className="song-bar">
-        <div className="logo">
-          <img className="logo-icon" src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="22" height="22" />
-          <h1>create a chord progression</h1>
-          <HelpTip />
+    <main className="studio">
+      {/* 1. UNIFIED TOP BAR */}
+      <header className="top-bar">
+        <div className="top-left">
+          <img className="logo-icon" src={`${import.meta.env.BASE_URL}favicon.svg`} alt="chords are fun" width="22" height="22" />
+          <h1 className="visually-hidden">chords are fun</h1>
+          {sessionMenu(() => isPlaying && pause())}
         </div>
-        {sessionMenu(() => isPlaying && pause())}
-        <div className="song-settings">
-          <SongMenu
-            home={{ tonic, mode }}
-            suggestion={homeSuggestion}
-            detected={detectedKeys}
-            onChange={changeHome}
-            onDetect={applyDetectedKey}
-            bpm={bpm}
-            onBpm={setBpm}
-            sig={sig}
-            onSig={changeSig}
-            bars={bars}
-            onBars={changeBars}
-            lengthLabel={sections.length > 1 ? `Length of ${sectionName(section)}` : 'Length'}
-            gridKey={gridKey}
-            onGrid={setGridKey}
-            metronomeOn={metronomeOn}
-            onMetronome={() => {
-              ensureAudio()
-              setMetronomeOn((m) => !m)
-            }}
-            metronomeVolume={metronomeVolume}
-            onMetronomeVolume={setMetronomeVolume}
-          />
+
+        <div className="top-center">
+          <div className="transport-lcd">
+            <div className="transport-controls">
+              <button
+                className="play"
+                onClick={togglePlay}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+              >
+                {isPlaying ? <PauseIcon /> : <PlayIcon />}
+              </button>
+              <button className="icon" onClick={stop} aria-label="Stop" title="Stop and return to the start (Shift+Space)">
+                <StopIcon />
+              </button>
+              <button className="toggle icon" aria-pressed={loop} onClick={() => setLoop((l) => !l)} aria-label="Loop" title="Loop (L)">
+                <LoopIcon />
+              </button>
+              <button
+                className="toggle icon"
+                aria-pressed={metronomeOn}
+                onClick={() => {
+                  ensureAudio()
+                  setMetronomeOn((m) => !m)
+                }}
+                aria-label="Metronome"
+                title="Metronome (M)"
+              >
+                <MetronomeIcon />
+              </button>
+            </div>
+            <span className="lcd-divider" aria-hidden />
+            <SongMenu
+              home={{ tonic, mode }}
+              suggestion={homeSuggestion}
+              detected={detectedKeys}
+              onChange={changeHome}
+              onDetect={applyDetectedKey}
+              bpm={bpm}
+              onBpm={setBpm}
+              sig={sig}
+              onSig={changeSig}
+              metronomeOn={metronomeOn}
+              onMetronome={() => {
+                ensureAudio()
+                setMetronomeOn((m) => !m)
+              }}
+              metronomeVolume={metronomeVolume}
+              onMetronomeVolume={setMetronomeVolume}
+            />
+          </div>
+        </div>
+
+        <div className="top-right">
+          <div className="history-group">
+            <button className="icon ghost" onClick={undo} disabled={!song.canUndo} aria-label="Undo" title="Undo (⌘Z / Ctrl+Z)">
+              <UndoIcon />
+            </button>
+            <button className="icon ghost" onClick={redo} disabled={!song.canRedo} aria-label="Redo" title="Redo (⇧⌘Z / Ctrl+Y)">
+              <RedoIcon />
+            </button>
+          </div>
           <ExportMenu
             groove={groove}
-            songGrooves={songSegs.map((seg) => seg.groove)}
-            disabled={chordClips(clips).length === 0 && !songSegs.some((seg) => chordClips(seg.clips).length > 0)}
+            subScopeLabel={subExportScope?.label}
+            disabled={!songHasChords(song.value)}
             rendering={exportJob !== null && !exportJob.failed}
             onExport={exportMusic}
           />
           <ShareMenu song={song.value} name={sessions.currentName} disabled={!songHasChords(song.value)} />
+          <HelpTip />
         </div>
       </header>
 
-      {/* Row 2, play and create: the transport (as in a DAW), then the two ways to fill the track. */}
-      <div className="main-toolbar">
-        <div className="toolbar-section transport">
-          <button
-            className="play"
-            onClick={() => (sectionPlaying ? pause() : play('section'))}
-            aria-label={sectionPlaying ? 'Pause' : 'Play'}
-            title={
-              sectionPlaying
-                ? 'Pause (Space)'
-                : sections.length > 1
-                  ? `Play ${sectionName(section)} (Space; ▶ Song plays the whole song)`
-                  : 'Play (Space)'
-            }
-          >
-            {sectionPlaying ? <PauseIcon /> : <PlayIcon />}
-          </button>
-          <button className="icon" onClick={stop} aria-label="Stop" title="Stop and return to the start (Shift+Space)">
-            <StopIcon />
-          </button>
-          <button className="toggle icon" aria-pressed={loop} onClick={() => setLoop((l) => !l)} aria-label="Loop" title="Loop (L)">
-            <LoopIcon />
-          </button>
-          <span className="transport-gap" aria-hidden />
-          <button className="icon ghost" onClick={undo} disabled={!song.canUndo} aria-label="Undo" title="Undo (⌘Z / Ctrl+Z)">
-            <UndoIcon />
-          </button>
-          <button className="icon ghost" onClick={redo} disabled={!song.canRedo} aria-label="Redo" title="Redo (⇧⌘Z / Ctrl+Y)">
-            <RedoIcon />
-          </button>
-          <span className="transport-gap" aria-hidden />
-          <button className="tinted add-chord" onClick={newChord} title="Add a chord: an empty spot in the first free space (up to a bar), then pick its chord">
-            <PlusIcon />
-            Add chord
-          </button>
-        </div>
-        <div className="toolbar-section">
-          <button
-            ref={browseTrigger}
-            className={clips.length === 0 ? 'dropdown-trigger progressions-trigger accent' : 'dropdown-trigger progressions-trigger'}
-            aria-haspopup="dialog"
-            aria-expanded={browsing}
-            title="Browse over 180 progressions by genre: hear each with its own instruments, take its chords, its instruments or both"
-            onClick={() => setBrowsing(true)}
-          >
-            Browse progressions
-          </button>
-          {browsing && (
-            <ProgressionBrowser
-              tonic={tonic}
-              groove={groove}
-              bpm={bpm}
-              onUse={(prog, parts) => {
-                takeProgression(prog, parts)
-                closeBrowser()
-              }}
-              onBeforePreview={() => isPlaying && pause()}
-              onClose={closeBrowser}
-            />
-          )}
-          {/* All the randomizing in one group. The key and time signature are never touched; Both takes a progression's tempo. */}
-          <div className="random-group" role="group" aria-label="Random">
-            <span className="random-label" title="Random">
-              <DiceIcon />
-              <span className="random-word">Random</span>
-            </span>
-            <button onClick={() => randomProgression(false)} title="Replace the chords with a random progression (keeps your instruments)">
-              Chords
-            </button>
-            <button onClick={randomGroove} title="Pick random instruments (a preset; keeps your chords and tempo)">
-              Instruments
-            </button>
-            <button onClick={() => randomProgression(true)} title="A random progression with its own instruments and tempo">
-              Both
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <SongPanel
-        open={songOpen}
-        onToggle={() => setSongOpen((o) => !o)}
-        sections={sections}
-        current={sectionId}
-        onSwitch={switchSection}
-        onAdd={newSection}
-        onRename={(id, name) => song.commit((s) => renameSection(s, id, name))}
-        onFork={forkSection}
-        onDelete={deleteSection}
-        song={song.value}
-        spans={spans}
-        songTicks={songLength}
-        barTicks={barTicks}
-        selectedIds={selectedBlocks}
-        playing={songPlaying}
-        playhead={songPos}
-        playheadTicks={playheadTicks}
-        onPlay={() => (songPlaying ? pause() : play('song'))}
-        onSeek={(t) => seekIn('song', t)}
-        onBlockClick={clickBlock}
-        onBlockMenu={openBlockMenu}
-        onDeselect={() => setBlockSelection(EMPTY_SELECTION)}
-        onDrop={dropOnSong}
-        onAddAll={addEverySection}
-        onReorder={(id, gap) => {
-          const names = sections.map(sectionName)
-          const i = sections.findIndex((x) => x.id === id)
-          if (i >= 0) announce(doneLabel(describeChipDrop(names, i, gap)))
-          song.commit((s) => moveSection(s, id, gap))
-        }}
-        onColor={(id, color, live) => (live ? song.updateGesture : song.commit)((s) => setSectionColor(s, id, color))}
-        onColorStart={song.beginGesture}
-      />
-
-      {/* What just happened, for screen readers (drops, keyboard edits). */}
       <div className="visually-hidden" role="status" aria-live="polite">
         {spoken}
       </div>
 
-      {/* Floating notices, stacked at the bottom of the window: they never move the page. */}
       <div className="floating-notices">
         <SaveWarning onBackup={onBackup} />
         <UpdateNotice onFlush={() => flushRef.current()} />
@@ -1449,7 +1464,7 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
           <ShareNotice
             outcome={shareOutcome}
             onPlay={() => {
-              play(arrangement.length > 0 ? 'song' : 'section')
+              play()
               onShareDone()
             }}
             onDismiss={onShareDone}
@@ -1460,176 +1475,433 @@ function Workspace({ prefix, sessions, sessionMenu, flushRef, onBackup, shareOut
           <HomeNotice
             from={activeOffer.from}
             to={activeOffer.to}
-            outside={chordClips(allClips).filter((c) => !isDiatonic(c.chord, tonic, mode)).length}
+            outside={chordClips(clips).filter((c) => !isDiatonic(c.chord, tonic, mode)).length}
             onMove={moveChordsHome}
             onDismiss={() => setHomeOffer(null)}
           />
         )}
       </div>
 
-      <div className="panels" data-playhead-scope>
-        <div className="timeline-row">
-          <Timeline
-            trackRef={trackRef}
-            clips={preview ? preview.clips : clips}
-            totalTicks={totalTicks}
-            gridTicks={gridTicks}
-            barTicks={barTicks}
-            beatTicks={beatTicks}
-            tonic={tonic}
-            mode={mode}
-            selectedIds={selectedIds}
-            inspectedId={!multiSelected ? inspectedId : null}
-            isPlaying={isPlaying}
-            playhead={playheadPos}
-            playheadAt={playheadAt}
-            onSeek={seek}
-            dragging={drag !== null}
-            placingIds={preview?.placedIds ?? []}
-            liftedIds={drag?.held.existing && !drag.copy && !preview ? (drag.held.groupIds ?? [drag.held.id]) : []}
-            invalid={isOverTrack && !preview}
-            changes={dropChangeMap}
-            onSelect={(id) => (id ? selectOnly(id) : clearSelection())}
-            onActivate={selectClip}
-            onClipPointerDown={(clip, e, grabOffset) => {
-              // Dragging any clip of a multi-selection moves the whole selection.
-              const group = selectedIds.length > 1 && selectedIds.includes(clip.id) ? selectedIds : undefined
-              // Ids for copies, in case Option/Ctrl is held at some point during the drag.
-              const copyIds = Object.fromEntries((group ?? [clip.id]).map((id) => [id, crypto.randomUUID()]))
-              const held: HeldChord = { id: clip.id, chord: clip.chord, existing: true, grabOffset, groupIds: group, copyIds }
-              beginDrag(held, e)
-            }}
-            onResizeStart={startResize}
-            onResize={resizeTo}
-            onMarquee={(ids) => select({ ids, anchor: ids[0] ?? null })}
-            onSpaceMenu={(ticks, x, y) => setSpaceMenu({ ticks, x, y })}
-            onMenu={openChordMenu}
-            onRemove={(id) => {
-              // The × on a selected clip removes the whole selection.
-              if (selectedIds.includes(id)) removeSelected()
-              else setClips((c) => removeClip(c, id))
-            }}
-            emptyState={
-              <>
-                <span className="track-empty-title">Start your progression</span>
-                <span className="track-empty-actions">
-                  <button className="primary" onClick={() => setBrowsing(true)}>
-                    Start from a progression
-                  </button>
-                  <button onClick={newChord}>Add a chord</button>
-                </span>
-                <span className="track-empty-hint">or double-click anywhere on the track</span>
-              </>
-            }
-            onCreateEmpty={(ticks) => {
-              const id = crypto.randomUUID()
-              const next = addEmptyClip(clips, id, ticks, totalTicks, barTicks)
-              if (next === clips) return
-              setClips(() => next)
-              select({ ids: [id], anchor: id })
-            }}
-          />
-          </div>
-
-        <Panel
-          title="Voicing"
-          open={moreOpen}
-          onToggle={() => setMoreOpen((o) => !o)}
-          className="voicing-panel"
-          actions={
-            <>
-              <button
-                className="small"
-                onClick={smoothen}
-                disabled={chordClips(selectedClips.length > 1 ? selectedClips : clips).length < 2}
-                title={`Pick inversions so each chord moves as little as possible from the one before (${
-                  selectedClips.length > 1 ? 'the selected chords' : 'all chords'
-                })`}
-              >
-                Smooth voicing
-              </button>
-            </>
-          }
-        >
-          <div className="advanced-controls">
-            <span className="lane-legend">
-              {clips.length > 0 ? (
-                <>
-                  Every note and how chords connect: lines show how each note moves to the next chord.
-                  <span className="out-swatch" aria-hidden /> not in the key. Click a chord's notes to select it.
-                </>
-              ) : (
-                'Add chords to see their notes here.'
-              )}
-            </span>
-          </div>
-          <div className="lane-wrap">
-            <NotesLane
-              clips={preview ? preview.clips : clips}
-              totalTicks={totalTicks}
-              tonic={tonic}
-              mode={mode}
-              selectedIds={selectedIds}
-              bassOn={groove.bass.on}
-              onSelect={(id, mods) => {
-                const clip = clips.find((c) => c.id === id)
-                if (clip) selectClip(clip, mods)
-              }}
+      {/* 2. THE STAGE: Stage Strip · DAW Zoom-Pan Overview · Single Unified Timeline (+ Voicing + Bass & Drums) */}
+      <section className="stage" data-playhead-scope>
+        <div className="stage-strip">
+          <div className="stage-group">
+            <button className="tinted small add-chord" onClick={newChord} title="Add an empty chord spot in the first free space">
+              <PlusIcon />
+              Add chord
+            </button>
+            <button
+              ref={browseTrigger}
+              className={clips.length === 0 ? 'small progressions-trigger accent' : 'small progressions-trigger'}
+              aria-haspopup="dialog"
+              aria-expanded={browsing}
+              title={selectedGroup ? `Browse progressions to fill ${selectedGroup.name}` : 'Browse over 180 progressions by genre'}
+              onClick={() => setBrowsing(true)}
+            >
+              Progressions
+            </button>
+            <RandomMenu
+              onChords={() => randomProgression(false)}
+              onInstruments={randomGroove}
+              onBoth={() => randomProgression(true)}
             />
+            <span className="stage-sep" aria-hidden />
+            <label className="stage-select" title="Active length of the song in bars">
+              <select value={bars} aria-label="Song length" onChange={(e) => changeBars(Number(e.target.value))}>
+                {barChoiceValues.map((n) => (
+                  <option key={n} value={n}>
+                    {n} {n === 1 ? 'bar' : 'bars'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="stage-select" title="Grid snap for dragging and resizing">
+              <span className="muted">Grid</span>
+              <select value={gridKey} aria-label="Grid snap" onChange={(e) => setGridKey(e.target.value as GridKey)}>
+                {GRIDS.map((g) => (
+                  <option key={g.key} value={g.key}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {activeLoopRange && (
+              <span className="loop-range-pill">
+                Loop bars {Math.round(activeLoopRange.start / barTicks) + 1}–{Math.round(activeLoopRange.end / barTicks)}
+                <button aria-label="Clear loop range" title="Clear loop range" onClick={() => setLoopRange(null)}>
+                  ×
+                </button>
+              </span>
+            )}
           </div>
-        </Panel>
 
-        <InstrumentsPanel
-          groove={groove}
-          section={sections.length > 1 ? sectionName(section) : undefined}
-          open={instrumentsOpen}
-          onToggle={() => setInstrumentsOpen((o) => !o)}
-          onChange={setGroove}
-          onSlideStart={track.beginGesture}
-          onSlide={slideGroove}
+          <div className="stage-group stage-group-right">
+            <button
+              className="toggle small voicing-toggle"
+              aria-pressed={voicingOpen}
+              title="Show or hide the voice-leading piano roll directly beneath the chords"
+              onClick={() => setVoicingOpen((o) => !o)}
+            >
+              <VoicingIcon />
+              Voicing
+            </button>
+            <button
+              className="small"
+              onClick={smoothen}
+              disabled={smoothTargets.length < 2}
+              title={`Pick inversions so chords move as little as possible (${
+                selectedClips.length > 1 ? `${selectedClips.length} selected chords` : 'all chords'
+              })`}
+            >
+              {selectedClips.length > 1 ? `Smooth ${selectedClips.length}` : 'Smooth voicing'}
+            </button>
+            <button
+              className="toggle small tracks-toggle"
+              aria-pressed={tracksOpen}
+              title="Show or hide separate Bass and Drums clip tracks"
+              onClick={() => setTracksOpen((o) => !o)}
+            >
+              <SlidersIcon />
+              Bass &amp; Drums
+            </button>
+          </div>
+        </div>
+
+        {/* DAW Interactive Zoom & Pan Overview Bar */}
+        <ZoomNavigator
+          canvasBars={canvasBars}
+          songBars={bars}
+          barTicks={barTicks}
+          viewStart={viewStart}
+          viewEnd={viewEnd}
+          onViewChange={setViewWindow}
+          onCanvasBars={setExtraCanvasBars}
+          clips={clips}
+          groups={groups}
+          tonic={tonic}
+          mode={mode}
         />
 
-        <section className="panel details-panel" aria-label="Chord details">
-          {!multiSelected && inspected ? (
-            <ChordInspector
-              key={inspected.id}
-              chord={inspected.chord}
-              spot={spotOf(inspected.id)}
-              tab={inspectorTab}
-              onTab={setInspectorTab}
-              onChange={(chord, fresh) => setInspectedChord(inspected, chord, fresh)}
-              onRestore={(chord) => setClips((c) => c.map((x) => (x.id === inspected.id ? { ...x, chord } : x)))}
-              onMenu={(x, y) => openChordMenu(inspected, x, y)}
-              onPreview={(chord, fresh) => !isPlaying && previewChord(fresh ? fitOctave(chord, otherChords(inspected.id)) : chord)}
-              onHearInContext={(chord, fresh) => hearInContext(inspected, chord, fresh)}
+        {/* Single Unified DAW Timeline Card */}
+        <div className={tracksOpen ? 'timeline-card daw-shell with-headers' : 'timeline-card daw-shell'}>
+          {tracksOpen && (
+            <TrackHeaders
+              groove={groove}
+              hasGroups={groups.length > 0}
+              voicingHeight={voicingHeight}
+              onTogglePart={(part) => setGroove({ ...groove, [part]: { ...groove[part], on: !groove[part].on } })}
+              onSlideStart={track.beginGesture}
+              onVolume={(part, volume) => slideGroove({ ...groove, [part]: { ...groove[part], volume } })}
             />
-          ) : (
-            // Nothing to show yet: say what the next move is, in the same frame (same height).
-            // One span inside the flex box, so the bold words and the text after them keep their space.
-            <p className="details-hint">
-              <span>
-                {clips.length === 0 ? (
-                  <>
-                    <b>Chord details</b> show up here once there&apos;s a chord on the track.
-                  </>
-                ) : multiSelected ? (
-                  <>
-                    <b>{selectedClips.length} chords selected.</b> Drag them to move them together (hold {COPY_KEY} to
-                    copy), {DUPLICATE_KEY} duplicates them, ↑&nbsp;↓ changes their inversion, Delete removes them.
-                  </>
-                ) : (
-                  <>
-                    <b>{TAP} a chord</b> to hear it and see ideas for that spot.
-                  </>
-                )}
-              </span>
-            </p>
           )}
-        </section>
-      </div>
 
-      {blockMenuAt && selectedBlocks.length > 0 && (
-        <ChordMenu x={blockMenuAt.x} y={blockMenuAt.y} title={blockMenuTitle} groups={blockMenuGroups()} onClose={() => setBlockMenuAt(null)} />
+          <div
+            ref={viewportRef}
+            className="daw-viewport"
+            onScroll={(e) => {
+              if (syncingScroll.current) return
+              const vp = e.currentTarget
+              if (vp.scrollWidth <= 0) return
+              const nextStart = (vp.scrollLeft / vp.scrollWidth) * canvasBars
+              setView((prev) => {
+                const span = prev.end - prev.start
+                return Math.abs(prev.start - nextStart) < 0.02 ? prev : { start: nextStart, end: Math.min(canvasBars, nextStart + span) }
+              })
+            }}
+          >
+            <div className="daw-canvas" style={{ width: `${(canvasBars / visibleBars) * 100}%` }}>
+              <Timeline
+                trackRef={trackRef}
+                clips={preview ? preview.clips : clips}
+                groups={groups}
+                selectedGroupId={selectedGroupId}
+                renamingGroupId={renamingGroupId}
+                totalTicks={canvasTicks}
+                songTicks={totalSongTicks}
+                gridTicks={gridTicks}
+                barTicks={barTicks}
+                beatTicks={beatTicks}
+                tonic={tonic}
+                mode={mode}
+                selectedIds={selectedIds}
+                inspectedId={!multiSelected && !selectedGroup ? inspectedId : null}
+                isPlaying={isPlaying}
+                playhead={playheadPos}
+                playheadAt={playheadAt}
+                onSeek={seek}
+                loop={loop}
+                loopRange={activeLoopRange}
+                onLoopRange={(r) => {
+                  setLoopRange(r)
+                  if (r) setLoop(true)
+                }}
+                timeRange={timeRange}
+                onTimeRange={setTimeRange}
+                onSongBars={(nextBars) => {
+                  song.commit((s) => setSongBars(s, nextBars))
+                }}
+                dragging={drag !== null}
+                placingIds={preview?.placedIds ?? []}
+                liftedIds={drag?.held.existing && !drag.copy && !preview ? (drag.held.groupIds ?? [drag.held.id]) : []}
+                invalid={isOverTrack && !preview}
+                changes={dropChangeMap}
+                onSelect={(id) => (id ? selectOnly(id) : clearSelection())}
+                onActivate={selectClip}
+                onClipPointerDown={(clip, e, grabOffset) => {
+                  const group = selectedIds.length > 1 && selectedIds.includes(clip.id) ? selectedIds : undefined
+                  const copyIds = Object.fromEntries((group ?? [clip.id]).map((id) => [id, crypto.randomUUID()]))
+                  const held: HeldChord = { id: clip.id, chord: clip.chord, existing: true, grabOffset, groupIds: group, copyIds }
+                  beginDrag(held, e)
+                }}
+                onResizeStart={startResize}
+                onResize={resizeTo}
+                onMarquee={(ids) => select({ ids, anchor: ids[0] ?? null })}
+                onSpaceMenu={(ticks, x, y) => setSpaceMenu({ ticks, x, y })}
+                onMenu={openChordMenu}
+                onRemove={(id) => {
+                  if (selectedIds.includes(id)) removeSelected()
+                  else setClips((c) => removeClip(c, id))
+                }}
+                onQuickType={(clip, chord, fresh) => {
+                  setInspectedChord(clip, chord, fresh)
+                  if (!isPlaying) previewChord(fresh ? fitOctave(chord, otherChords(clip.id)) : chord)
+                }}
+                onGroupSelect={(id) => {
+                  setSelectedGroupId(id)
+                  setSelection(EMPTY_SELECTION)
+                  setSelectedInstRef(null)
+                  setTimeRange(null)
+                  if (dockTab === 'instruments') setDockTab(lastChordTab.current)
+                }}
+                onGroupLoop={loopGroup}
+                onGroupMenu={(group, x, y) => setGroupMenuAt({ group, x, y })}
+                onGroupRename={(id, name) => {
+                  if (name) song.commit((s) => renameGroup(s, id, name))
+                  setRenamingGroupId(null)
+                }}
+                onGroupMoveStart={song.beginGesture}
+                onGroupMove={(id, start) => song.updateGesture((s) => moveGroup(s, id, start))}
+                onGroupCopyDrop={(id, start) => duplicateGroupById(id, start)}
+                onGroupResizeStart={song.beginGesture}
+                onGroupResize={(id, edge, tick) => song.updateGesture((s) => resizeGroup(s, id, edge, tick, gridTicks || barTicks))}
+                emptyState={
+                  <>
+                    <span className="track-empty-title">Start your progression</span>
+                    <span className="track-empty-actions">
+                      <button className="primary" onClick={() => setBrowsing(true)}>
+                        Start from a progression
+                      </button>
+                      <button onClick={newChord}>Add a chord</button>
+                    </span>
+                    <span className="track-empty-hint">or double-click anywhere on the track, or pick a quick starter below</span>
+                  </>
+                }
+                onCreateEmpty={createEmptyAt}
+                attachedLane={
+                  <>
+                    {voicingOpen && (
+                      <div ref={voicingWrapRef}>
+                        <NotesLane
+                          clips={preview ? preview.clips : clips}
+                          groups={groups}
+                          totalTicks={canvasTicks}
+                          songTicks={totalSongTicks}
+                          tonic={tonic}
+                          mode={mode}
+                          selectedIds={selectedIds}
+                          bassOn={groove.bass.on}
+                          onSelect={(id, mods) => {
+                            const clip = clips.find((c) => c.id === id)
+                            if (clip) selectClip(clip, mods)
+                          }}
+                          onVoiceStart={track.beginGesture}
+                          onVoiceChange={(id, nextChord) => {
+                            track.updateGesture(withClips((c) => c.map((x) => (x.id === id ? { ...x, chord: nextChord } : x))))
+                            if (!isPlaying) previewChord(nextChord)
+                          }}
+                          onInvert={invertSingleClip}
+                        />
+                      </div>
+                    )}
+                    {tracksOpen && (
+                      <InstrumentLanes
+                        bassClips={bassClips}
+                        drumClips={drumClips}
+                        groove={groove}
+                        canvasTicks={canvasTicks}
+                        songTicks={totalSongTicks}
+                        barTicks={barTicks}
+                        gridTicks={gridTicks}
+                        selected={selectedInstRef}
+                        onSelect={selectInstClip}
+                        onAdd={addInstClip}
+                        onMoveStart={song.beginGesture}
+                        onMove={(kind, id, start) => {
+                          if (kind === 'bass') editBassClips((list) => moveSpanClip(list, id, start, canvasTicks), true)
+                          else editDrumClips((list) => moveSpanClip(list, id, start, canvasTicks), true)
+                        }}
+                        onResizeStart={song.beginGesture}
+                        onResize={(kind, id, edge, tick) => {
+                          const minLen = gridTicks || beatTicks
+                          if (kind === 'bass') editBassClips((list) => resizeSpanClip(list, id, edge, tick, minLen, canvasTicks), true)
+                          else editDrumClips((list) => resizeSpanClip(list, id, edge, tick, minLen, canvasTicks), true)
+                        }}
+                        onMenu={(kind, id, x, y, atTick) => setInstMenuAt({ kind, id, x, y, atTick })}
+                        onRemove={removeInstClip}
+                      />
+                    )}
+                  </>
+                }
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. UNIFIED TABBED BOTTOM DOCK */}
+      <BottomDock
+        tab={dockTab}
+        onTab={setTab}
+        inspected={inspected}
+        multiSelected={multiSelected}
+        selectedGroup={
+          selectedGroup
+            ? {
+                group: selectedGroup,
+                barTicks,
+                chordCount: chordClips(clipsInRange(clips, selectedGroup.start, groupEnd(selectedGroup))).length,
+                onLoop: () => loopGroup(selectedGroup),
+                onFillProgression: () => setBrowsing(true),
+                onRename: () => setRenamingGroupId(selectedGroup.id),
+                onColor: (x, y) => setGroupColorAt({ id: selectedGroup.id, x, y }),
+                onDuplicate: () => duplicateGroupById(selectedGroup.id),
+                onUngroup: () => {
+                  song.commit((s) => ungroup(s, selectedGroup.id))
+                  setSelectedGroupId(null)
+                },
+                onDelete: () => {
+                  song.commit((s) => deleteGroupWithChords(s, selectedGroup.id))
+                  setSelectedGroupId(null)
+                },
+              }
+            : null
+        }
+        highlightedRange={
+          timeRange && selectedIds.length === 0
+            ? {
+                start: timeRange.start,
+                end: timeRange.end,
+                barTicks,
+                canGroup: canPlaceGroup(groups, timeRange.start, timeRange.end - timeRange.start),
+                onCreateGroup: () => makeGroup('Verse', timeRange.start, timeRange.end, true),
+                onAddChord: () => createEmptyAt(timeRange.start),
+              }
+            : null
+        }
+        clipCount={clips.length}
+        spot={inspected ? spotOf(inspected.id) : null}
+        tonic={tonic}
+        groove={groove}
+        onGroove={setGroove}
+        onSlideStart={track.beginGesture}
+        onSlideGroove={slideGroove}
+        selectedInstClip={selectedInstClip}
+        barTicks={barTicks}
+        onUpdateBassClip={(id, patch) => editBassClips((list) => list.map((c) => (c.id === id ? { ...c, ...patch } : c)))}
+        onUpdateDrumClip={(id, patch) => editDrumClips((list) => list.map((c) => (c.id === id ? { ...c, ...patch } : c)))}
+        onSplitInstClip={() => selectedInstRef && splitInstClip(selectedInstRef.kind, selectedInstRef.id)}
+        onDuplicateInstClip={() => selectedInstRef && duplicateInstClip(selectedInstRef.kind, selectedInstRef.id)}
+        onDeleteInstClip={() => selectedInstRef && removeInstClip(selectedInstRef.kind, selectedInstRef.id)}
+        onClearInstClip={() => setSelectedInstRef(null)}
+        onChordChange={(chord, fresh) => inspected && setInspectedChord(inspected, chord, fresh)}
+        onChordRestore={(chord) => inspected && setClips((c) => c.map((x) => (x.id === inspected.id ? { ...x, chord } : x)))}
+        onChordMenu={(x, y) => inspected && openChordMenu(inspected, x, y)}
+        onPreview={(chord, fresh) =>
+          !isPlaying && inspected && previewChord(fresh ? fitOctave(chord, otherChords(inspected.id)) : chord)
+        }
+        onHearInContext={(chord, fresh) => inspected && hearInContext(inspected, chord, fresh)}
+        batch={{
+          clips: selectedClips,
+          canInvertUp: canInvertAll(1),
+          canInvertDown: canInvertAll(-1),
+          canOctaveUp: octaveShifted(1) !== null,
+          canOctaveDown: octaveShifted(-1) !== null,
+          canSmooth: chordClips(selectedClips).length >= 2,
+          canDouble: scaleClips(clips, selectedIds, 2, totalSongTicks) !== null,
+          canHalve: scaleClips(clips, selectedIds, 0.5, totalSongTicks) !== null,
+          hasChords: chordClips(selectedClips).length > 0,
+          canCreateGroup: canCreateGroupNow,
+          onCreateGroup: () => selSpan && makeGroup('Verse', selSpan.start, selSpan.end, true),
+          onInvert: invertChords,
+          onOctave: shiftOctaves,
+          onSmooth: smoothen,
+          onScale: scaleSelected,
+          onDuplicate: duplicateSelected,
+          onClear: clearSelected,
+          onDelete: removeSelected,
+        }}
+        onUseStarter={(prog, parts) => takeProgression(prog, parts, outsideTargetHasChords)}
+        onBeforePreview={() => isPlaying && pause()}
+        onOpenBrowser={() => setBrowsing(true)}
+        onAddChord={newChord}
+      />
+
+      {browsing && (
+        <ProgressionBrowser
+          tonic={tonic}
+          groove={groove}
+          bpm={bpm}
+          multiSection={outsideTargetHasChords}
+          onUse={(prog, parts, keepBpm) => {
+            takeProgression(prog, parts, keepBpm)
+            closeBrowser()
+          }}
+          onBeforePreview={() => isPlaying && pause()}
+          onClose={closeBrowser}
+        />
+      )}
+
+      {groupMenuAt && (
+        <ChordMenu
+          x={groupMenuAt.x}
+          y={groupMenuAt.y}
+          title={groupMenuAt.group.name}
+          groups={groupMenuGroups(groupMenuAt.group)}
+          onClose={() => setGroupMenuAt(null)}
+        />
+      )}
+
+      {createGroupMenuAt && (
+        <ChordMenu
+          x={createGroupMenuAt.x}
+          y={createGroupMenuAt.y}
+          title="Create group"
+          groups={createGroupMenuGroups(createGroupMenuAt.start, createGroupMenuAt.end)}
+          onClose={() => setCreateGroupMenuAt(null)}
+        />
+      )}
+
+      {groupColorAt && groups.find((g) => g.id === groupColorAt.id) && (
+        <ColorMenu
+          x={groupColorAt.x}
+          y={groupColorAt.y}
+          title={groups.find((g) => g.id === groupColorAt.id)!.name}
+          color={groups.find((g) => g.id === groupColorAt.id)!.color}
+          onPick={(color) => song.commit((s) => setGroupColor(s, groupColorAt.id, color))}
+          onLiveStart={song.beginGesture}
+          onLive={(color) => song.updateGesture((s) => setGroupColor(s, groupColorAt.id, color))}
+          onClose={() => setGroupColorAt(null)}
+        />
+      )}
+
+      {instMenuAt && (
+        <ChordMenu
+          x={instMenuAt.x}
+          y={instMenuAt.y}
+          title={instMenuAt.kind === 'bass' ? 'Bass clip' : 'Drums clip'}
+          groups={instMenuGroups(instMenuAt.kind, instMenuAt.id, instMenuAt.atTick)}
+          onClose={() => setInstMenuAt(null)}
+        />
       )}
 
       {spaceMenu && (

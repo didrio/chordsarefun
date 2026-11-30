@@ -2,13 +2,20 @@ import { arrangementOf, type GrooveSettings } from './grooves'
 import { renderTrack, type DrumEvent, type NoteEvent } from './patterns'
 import { playbackEnd, type Clip, type TimeSignature } from './timeline'
 
+export type SegmentPart = 'chords' | 'bass' | 'drums'
+
 /**
- * What plays, as a list of segments laid end to end: a section's chords with its own
- * instruments, from `start` for `length` ticks. Playing one section is one segment; playing
- * the song is one segment per block of the arrangement. Pure, so playback, MIDI and audio
- * export can share it.
+ * What plays, as a list of segments: clips with their instruments from `start` for `length`
+ * ticks. Optional `parts` lets decoupled Chords, Bass and Drums clips render independently
+ * without mid-bar drum/bass boundaries re-triggering held chords.
  */
-export type Segment = { start: number; length: number; clips: Clip[]; groove: GrooveSettings }
+export type Segment = {
+  start: number
+  length: number
+  clips: Clip[]
+  groove: GrooveSettings
+  parts?: SegmentPart[]
+}
 
 /** Every note of every segment, at its time in the whole (ticks), tagged with its segment's index. */
 export type SegmentNotes = {
@@ -22,17 +29,17 @@ export const audible = (part: { on: boolean; volume: number }) => part.on && par
 
 /**
  * Render each segment with its own patterns, swing and parts (renderTrack), moved to where it
- * starts. Patterns and swing restart at every segment (segments start on bar lines). Parts
- * that are off in a segment play nothing there.
+ * starts. Parts that are off (or omitted from `seg.parts`) play nothing there.
  */
 export function renderSegments(segments: Segment[], sig: TimeSignature): SegmentNotes {
   const out: SegmentNotes = { chords: [], bass: [], drums: [] }
   segments.forEach((seg, i) => {
     const r = renderTrack(seg.clips, seg.length, sig, arrangementOf(seg.groove))
     const at = <T extends { tick: number }>(e: T) => ({ ...e, tick: e.tick + seg.start, segment: i })
-    if (audible(seg.groove.chords)) out.chords.push(...r.chords.map(at))
-    if (audible(seg.groove.bass)) out.bass.push(...r.bass.map(at))
-    if (audible(seg.groove.drums)) out.drums.push(...r.drums.map(at))
+    const allow = (p: SegmentPart) => !seg.parts || seg.parts.includes(p)
+    if (allow('chords') && audible(seg.groove.chords)) out.chords.push(...r.chords.map(at))
+    if (allow('bass') && audible(seg.groove.bass)) out.bass.push(...r.bass.map(at))
+    if (allow('drums') && audible(seg.groove.drums)) out.drums.push(...r.drums.map(at))
   })
   return out
 }
@@ -44,10 +51,23 @@ export const segmentAt = (segments: Segment[], tick: number) => segments.findInd
 export const segmentsLength = (segments: Segment[]) => segments.reduce((end, s) => Math.max(end, s.start + s.length), 0)
 
 /**
- * Where play-once playback ends: with the last chord of the last segment (or that segment's
- * end when it has no chords), as a single track ends with its last clip.
+ * Where play-once playback ends: with the last audible chord/clip across the segments (or the
+ * total length when empty).
  */
 export function segmentsEnd(segments: Segment[]): number {
-  const last = segments.at(-1)
-  return last ? last.start + playbackEnd(last.clips, last.length) : 0
+  let end = 0
+  for (const seg of segments) {
+    if (!seg.parts) {
+      end = Math.max(end, seg.start + playbackEnd(seg.clips, seg.length))
+    } else if (seg.parts.includes('chords')) {
+      if (seg.clips.some((c) => c.chord !== null)) {
+        end = Math.max(end, seg.start + playbackEnd(seg.clips, seg.length))
+      }
+    } else if (seg.parts.includes('bass') && audible(seg.groove.bass)) {
+      end = Math.max(end, seg.start + seg.length)
+    } else if (seg.parts.includes('drums') && audible(seg.groove.drums)) {
+      end = Math.max(end, seg.start + seg.length)
+    }
+  }
+  return end > 0 ? end : segmentsLength(segments)
 }

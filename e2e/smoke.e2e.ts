@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Page } from 'playwright-core'
-import { clips, CMD, COPY, drag, names, NUDGE, open, openLink, pointIn, seedTrack, startApp, stopApp, type App } from './harness.ts'
+import { barPoint, clips, CMD, COPY, drag, names, NUDGE, open, openLink, pointIn, seedTrack, startApp, stopApp, type App } from './harness.ts'
 
 /** Four chords, one per bar: C F G Am. */
 const full = () => seedTrack([{ chord: 'C', bar: 0 }, { chord: 'F', bar: 1 }, { chord: 'G', bar: 2 }, { chord: 'Am', bar: 3 }])
@@ -22,6 +22,14 @@ async function start(history: unknown) {
   return fresh
 }
 afterAll(() => page?.context().close())
+
+/** Batch bar → + Create group: it's named "Verse" with its name field open; Enter keeps the name. */
+async function createGroup(p: Page) {
+  await p.getByRole('button', { name: '+ Create group' }).click()
+  await p.locator('.group-name-input').waitFor()
+  await p.keyboard.press('Enter')
+  await p.locator('.group-name-input').waitFor({ state: 'detached' })
+}
 
 /** Like start, but a fresh browser with nothing saved opening a link (a shared song). */
 async function startAt(url: string) {
@@ -74,17 +82,14 @@ describe('resizing', () => {
 describe('selecting and stretching several chords (T35)', () => {
   /** C in bar 1 and G in bar 3, bars 2 and 4 empty. */
   const gappy = () => seedTrack([{ chord: 'C', bar: 0 }, { chord: 'G', bar: 2 }])
-  const barX = async (p: Page, bars: number) => {
-    const t = await p.locator('.track').boundingBox()
-    if (!t) throw new Error('No track')
-    return [t.x + (t.width * bars) / 4, t.y + t.height / 2] as [number, number]
-  }
+  const barX = barPoint
 
   it('dragging across empty space selects every chord it touches', async () => {
     const p = await start(gappy())
     await drag(p, await barX(p, 3.5), await barX(p, 0.5))
     expect((await clips(p)).map((c) => c.selected)).toEqual([true, true])
-    expect(await p.locator('.marquee').count()).toBe(0)
+    // The band stays as a highlighted time range (for grouping or looping it), no longer a live marquee.
+    expect(await p.locator('.marquee:not(.time-range)').count()).toBe(0)
     // Starting in empty space and touching only G selects only G.
     await drag(p, await barX(p, 1.5), await barX(p, 2.5))
     expect((await clips(p)).map((c) => c.selected)).toEqual([false, true])
@@ -113,12 +118,12 @@ describe('selecting and stretching several chords (T35)', () => {
     expect((await clips(p)).map((c) => Math.round(c.right))).toEqual(before.map((c) => Math.round(c.right)))
   })
 
-  it('right-click on empty space: Fill space stretches the chord before it', async () => {
+  it('right-click on empty space: Extend chord stretches the chord before it', async () => {
     const p = await start(gappy())
     await p.mouse.click(...(await barX(p, 1.5)), { button: 'right' })
     const menu = p.locator('.chord-menu')
     expect(await menu.locator('.chord-menu-title').textContent()).toBe('Empty space')
-    await menu.getByRole('menuitem', { name: 'Fill space' }).click()
+    await menu.getByRole('menuitem', { name: /Extend .* over gap/ }).click()
     const [c, g] = await clips(p)
     expect(g.left - c.right).toBeLessThan(6)
   })
@@ -145,7 +150,7 @@ describe('playhead', () => {
     const p = await start(full())
     const ruler = await p.locator('.ruler').boundingBox()
     if (!ruler) throw new Error('No ruler')
-    const x = ruler.x + ruler.width / 2 // the start of bar 3 (a grid point)
+    const [x] = await barPoint(p, 2) // the start of bar 3 (a grid point)
     await p.mouse.click(x, ruler.y + ruler.height / 2)
     const line = await p.locator('.track .playhead').boundingBox()
     expect(Math.abs((line?.x ?? -999) - x)).toBeLessThan(4)
@@ -156,8 +161,8 @@ describe('keyboard editing', () => {
   it('Tab reaches the chords as one stop; Enter selects, ←/→ move focus and selection; drops are announced', async () => {
     const p = await start(full())
     const focused = () => p.locator(':focus').getAttribute('aria-label')
-    // Back from the panel after the track: the track is one stop, on its first chord.
-    await p.getByRole('button', { name: /Voicing/ }).first().focus()
+    // Back from the first tab of the Bottom Dock after the track: the track is one stop, on its first chord.
+    await p.getByRole('tab', { name: 'Ideas for this spot' }).focus()
     await p.keyboard.press('Shift+Tab')
     expect(await focused()).toBe('C, bar 1, in key')
     expect((await clips(p)).some((c) => c.selected)).toBe(false)
@@ -240,18 +245,21 @@ describe('voicing', () => {
       }),
     )
 
-  it('the bar holds only Smooth voicing, and the rest of it toggles the panel', async () => {
+  it('Voicing toggle unfolds the piano roll seamlessly under the track beside Smooth voicing', async () => {
     const p = await start(full())
-    const bar = await p.locator('.voicing-panel .panel-bar').boundingBox()
-    const smooth = await p.getByRole('button', { name: 'Smooth voicing' }).boundingBox()
-    if (!bar || !smooth) throw new Error('No Voicing bar')
-    expect(smooth.x - (bar.x + bar.width)).toBeLessThan(24)
-    expect(await p.locator('.voicing-panel .panel-actions button').count()).toBe(1)
+    const voicing = p.getByRole('button', { name: 'Voicing', exact: true })
+    const smooth = p.getByRole('button', { name: 'Smooth voicing' })
+    expect(await voicing.getAttribute('aria-pressed')).toBe('false')
+    expect(await p.locator('.notes-lane').count()).toBe(0)
+    await voicing.click()
+    expect(await voicing.getAttribute('aria-pressed')).toBe('true')
+    await p.locator('.notes-lane.attached').waitFor()
+    expect(await smooth.isEnabled()).toBe(true)
   })
 
   it('clicking a chord in the notes lane selects it, and ↑ changes only that chord', async () => {
     const p = await start(full())
-    await p.getByRole('button', { name: /Voicing/ }).first().click()
+    await p.getByRole('button', { name: 'Voicing', exact: true }).click()
     await p.locator('.lane-clip').nth(2).waitFor()
     const before = await lane(p)
     const box = await p.locator('.lane-clip').nth(2).boundingBox()
@@ -268,9 +276,7 @@ describe('voicing', () => {
 describe('adding and previewing', () => {
   it('double-clicking empty space adds a spot', async () => {
     const p = await start(sparse())
-    const track = await p.locator('.track').boundingBox()
-    if (!track) throw new Error('No track')
-    await p.mouse.dblclick(track.x + track.width * 0.7, track.y + track.height / 2)
+    await p.mouse.dblclick(...(await barPoint(p, 2.8)))
     expect(await names(p)).toEqual(['C', '?'])
   })
 
@@ -287,177 +293,120 @@ describe('adding and previewing', () => {
   })
 })
 
-describe('sections', () => {
-  const chips = (p: Page) => p.locator('.section-chip-name').allTextContents()
-  const current = (p: Page) => p.locator('.section-chip.current .section-chip-name').textContent()
-  const addSection = async (p: Page, label: string) => {
-    await p.locator('.add-section .dropdown-trigger').click()
-    await p.getByRole('menuitem', { name: new RegExp(`^${label} `) }).click()
-  }
-  const chip = (p: Page, name: string) => p.locator('.section-chip-name').filter({ hasText: new RegExp(`^${name}$`) })
+describe('groups on the single timeline', () => {
+  const groupNames = (p: Page) => p.locator('.group-header-name').allTextContents()
 
-  it('dragging a chip along the chips reorders them; Duplicate and Color… are in its menu', async () => {
+  it('creates groups from selected chords, duplicates independently, recolors, loops, and ungroups', async () => {
     const p = await start(full())
-    await addSection(p, 'Chorus')
-    const chorus = await chip(p, 'Chorus').boundingBox()
-    const first = await chip(p, 'Progression').boundingBox()
-    if (!chorus || !first) throw new Error('No chips')
-    await drag(p, [chorus.x + chorus.width / 2, chorus.y + chorus.height / 2], [first.x + 4, first.y + first.height / 2])
-    expect(await chips(p)).toEqual(['Chorus', 'Progression'])
-    // The song stayed empty: reordering chips doesn't arrange anything.
-    expect(await p.locator('.song-block').count()).toBe(0)
+    // Fresh progression starts clean with no group rail until a group is created.
+    expect(await p.locator('.group-rail').count()).toBe(0)
 
-    // Duplicate: a copy in a color of its own.
-    await p.locator('.section-chip-menu').first().click()
-    await p.getByRole('menuitem', { name: 'Duplicate' }).click()
-    expect(await chips(p)).toEqual(['Chorus', 'Chorus 2', 'Progression'])
-    const tints = await p.$$eval('.section-chip', (els) => els.map((el) => el.getAttribute('style') ?? ''))
-    expect(tints[0]).not.toBe(tints[1])
+    // Select all 4 chords -> Batch Bar -> Create group.
+    await p.keyboard.press(`${CMD}+a`)
+    await createGroup(p)
+    await p.locator('.group-rail').waitFor()
+    expect(await groupNames(p)).toEqual(['Verse'])
 
-    // Color…: a swatch, one undo step.
-    await p.locator('.section-chip-menu').first().click()
+    // Color… from the group header's ⋯ menu, one undo step.
+    const tint = () => p.locator('.group-header').first().evaluate((el) => el.getAttribute('style') ?? '')
+    const beforeTint = await tint()
+    await p.locator('.group-more').first().click()
     await p.getByRole('menuitem', { name: 'Color…' }).click()
     await p.getByRole('radio', { name: 'Green' }).click()
-    const tint = () => p.locator('.section-chip').first().evaluate((el) => el.getAttribute('style') ?? '')
-    expect(await tint()).toMatch(/--tint: #/)
-    expect(await tint()).not.toBe(tints[0])
+    expect(await tint()).not.toBe(beforeTint)
     await p.keyboard.press(`${CMD}+z`)
-    expect(await tint()).toBe(tints[0])
-  })
+    expect(await tint()).toBe(beforeTint)
 
-  it('makes a Verse and a Chorus, edits each, and undo switches to the section it changes', async () => {
-    const p = await start(full())
-    // An old session: one unnamed section.
-    expect(await chips(p)).toEqual(['Progression'])
+    // Select group header -> ⌘D duplicates independently and grows the song to 8 bars!
+    await p.locator('.group-header').first().click()
+    await p.keyboard.press(`${CMD}+d`)
+    expect(await groupNames(p)).toEqual(['Verse', 'Verse 2'])
+    expect(await names(p)).toEqual(['C', 'F', 'G', 'Am', 'C', 'F', 'G', 'Am'])
 
-    // Rename it from its ▾ menu.
-    await p.locator('.section-chip-menu').first().click()
+    // Rename the second group to Chorus.
+    await p.locator('.group-more').nth(1).click()
     await p.getByRole('menuitem', { name: 'Rename' }).click()
-    await p.locator('.section-name-input').fill('Verse')
+    await p.locator('.group-name-input').fill('Chorus')
     await p.keyboard.press('Enter')
-    expect(await chips(p)).toEqual(['Verse'])
+    expect(await groupNames(p)).toEqual(['Verse', 'Chorus'])
 
-    // + Section → Chorus: a new, empty section, opened right away.
-    await addSection(p, 'Chorus')
-    expect(await chips(p)).toEqual(['Verse', 'Chorus'])
-    expect(await current(p)).toBe('Chorus')
-    expect(await names(p)).toEqual([])
-    await p.getByRole('button', { name: 'Add a chord' }).click()
+    // Decoupled: editing a chord in Chorus leaves Verse untouched.
+    await p.locator('.clip').nth(4).click()
     await p.getByLabel('Type any chord').fill('Dm')
     await p.keyboard.press('Enter')
-    expect(await names(p)).toEqual(['Dm'])
+    expect(await names(p)).toEqual(['C', 'F', 'G', 'Am', 'Dm', 'F', 'G', 'Am'])
 
-    // The Verse kept its chords; delete one there.
-    await chip(p, 'Verse').click()
-    expect(await names(p)).toEqual(['C', 'F', 'G', 'Am'])
-    await p.mouse.click(...(await pointIn(p, 0, 0.5)))
-    await p.keyboard.press('Delete')
-    expect(await names(p)).toEqual(['F', 'G', 'Am'])
+    // Double-clicking a group header sets the loop bracket around it.
+    await p.locator('.group-header').nth(1).dblclick()
+    await p.locator('.loop-range-pill').waitFor()
+    expect(await p.locator('.loop-range-pill').textContent()).toContain('5–8')
 
-    // Back in the Chorus, ⌘Z changes the Verse: it opens the Verse to show it.
-    await chip(p, 'Chorus').click()
-    expect(await names(p)).toEqual(['Dm'])
-    await p.keyboard.press(`${CMD}+z`)
-    expect(await current(p)).toBe('Verse')
-    expect(await names(p)).toEqual(['C', 'F', 'G', 'Am'])
-    // The next ⌘Z changes the Chorus (the typed chord): back to it.
-    await p.keyboard.press(`${CMD}+z`)
-    expect(await current(p)).toBe('Chorus')
-    expect(await names(p)).toEqual(['?'])
-
-    // Reopening keeps both sections and the one being edited.
+    // Reload keeps both groups and all chords.
     await p.reload()
     await p.waitForSelector('.track')
-    expect(await chips(p)).toEqual(['Verse', 'Chorus'])
-    expect(await current(p)).toBe('Chorus')
+    expect(await groupNames(p)).toEqual(['Verse', 'Chorus'])
+    expect(await names(p)).toEqual(['C', 'F', 'G', 'Am', 'Dm', 'F', 'G', 'Am'])
+
+    // Ungroup removes the Chorus frame while keeping its chords.
+    await p.locator('.group-more').nth(1).click()
+    await p.getByRole('menuitem', { name: 'Ungroup', exact: true }).click()
+    expect(await groupNames(p)).toEqual(['Verse'])
+    expect(await names(p)).toEqual(['C', 'F', 'G', 'Am', 'Dm', 'F', 'G', 'Am'])
+  })
+
+  it('highlights empty space on the timeline and creates an empty group via right-click', async () => {
+    const p = await start(sparse())
+    // Highlight bars 3–4 (empty space to the right of C in bar 1).
+    await drag(p, await barPoint(p, 2.2), await barPoint(p, 3.8))
+    await p.locator('.marquee.time-range').waitFor()
+    // Right-click the highlighted range -> Create group.
+    await p.mouse.click(...(await barPoint(p, 3)), { button: 'right' })
+    await p.getByRole('menuitem', { name: /Create group/ }).click()
+    // A picker of names opens at the menu.
+    await p.getByRole('menuitem', { name: 'Verse', exact: true }).click()
+    expect(await groupNames(p)).toEqual(['Verse'])
   })
 })
 
-describe('song timeline', () => {
-  const blocks = (p: Page) => p.locator('.song-block .song-block-name').allTextContents()
-  const current = (p: Page) => p.locator('.section-chip.current .section-chip-name').textContent()
-  const chip = (p: Page, name: string) => p.locator('.section-chip-name').filter({ hasText: new RegExp(`^${name}$`) })
-  const center = async (l: ReturnType<Page['locator']>, fx = 0.5): Promise<[number, number]> => {
-    const b = await l.boundingBox()
-    if (!b) throw new Error('Not on screen')
-    return [b.x + b.width * fx, b.y + b.height / 2]
-  }
-  /** A song with two sections: the old one ("Progression", C F G Am) and an empty Chorus, editing the Chorus. */
-  const twoSections = async () => {
+describe('zoom navigator, voicing bands, and decoupled bass & drums tracks', () => {
+  it('zooms out and fits with ZoomNavigator, shows group bands in Voicing, and splits/deletes instrument clips', async () => {
     const p = await start(full())
-    await p.locator('.add-section .dropdown-trigger').click()
-    await p.getByRole('menuitem', { name: /^Chorus / }).click()
-    await p.locator('.song-arranger .panel-bar').click()
-    return p
-  }
+    // Default 4-bar view.
+    expect(await p.locator('.zoom-btn.active').first().textContent()).toBe('4b')
 
-  it('drag chips in, reorder by dragging, ⌘D, Delete and ⌘Z', async () => {
-    const p = await twoSections()
-    expect(await blocks(p)).toEqual([])
-    // A chip dragged onto the empty song.
-    await drag(p, await center(chip(p, 'Progression')), await center(p.locator('.song-lane')))
-    expect(await blocks(p)).toEqual(['Progression'])
-    // Another after it: the right half of a block is "after".
-    await drag(p, await center(chip(p, 'Chorus')), await center(p.locator('.song-block').first(), 0.9))
-    expect(await blocks(p)).toEqual(['Progression', 'Chorus'])
-    // Drag the Chorus block before the Progression.
-    await drag(p, await center(p.locator('.song-block').nth(1)), await center(p.locator('.song-block').first(), 0.1))
-    expect(await blocks(p)).toEqual(['Chorus', 'Progression'])
-
-    // Clicking a block selects it and edits its section.
-    await p.locator('.song-block').nth(1).click()
-    expect(await current(p)).toBe('Progression')
-    expect(await names(p)).toEqual(['C', 'F', 'G', 'Am'])
-    // ⌘D: a linked repeat right after it, selected.
+    // Create a group and duplicate it to 8 bars.
+    await p.keyboard.press(`${CMD}+a`)
+    await createGroup(p)
+    await p.locator('.group-header').first().click()
     await p.keyboard.press(`${CMD}+d`)
-    expect(await blocks(p)).toEqual(['Chorus', 'Progression', 'Progression'])
-    expect(await p.locator('.song-block.selected').count()).toBe(1)
-    // Both Progression blocks are outlined as the section being edited.
-    expect(await p.locator('.song-block.editing').count()).toBe(2)
-    // Delete takes it out of the song; the section stays.
-    await p.keyboard.press('Delete')
-    expect(await blocks(p)).toEqual(['Chorus', 'Progression'])
-    expect(await p.locator('.section-chip-name').allTextContents()).toEqual(['Progression', 'Chorus'])
-    expect(await names(p)).toEqual(['C', 'F', 'G', 'Am'])
+    expect(await p.locator('.group-header').count()).toBe(2)
+
+    // Zoom out and Fit whole song.
+    await p.getByRole('button', { name: 'Zoom out' }).click()
+    await p.getByRole('button', { name: 'Fit' }).click()
+    expect(await p.locator('.zoom-btn.active').last().textContent()).toBe('Fit')
+
+    // Voicing shows Group bands across the full song piano roll.
+    await p.getByRole('button', { name: 'Voicing', exact: true }).click()
+    await p.locator('.notes-lane').waitFor()
+    expect(await p.locator('.lane-group-band').count()).toBe(2)
+
+    // Bass & Drums tracks toggle open with aligned track headers & clips.
+    await p.getByRole('button', { name: /Bass & Drums/ }).click()
+    await p.locator('.track-headers').waitFor()
+    await p.locator('.inst-lane-bass .inst-clip').waitFor()
+    await p.locator('.inst-lane-drums .inst-clip').waitFor()
+    expect(await p.locator('.inst-lane-drums .inst-clip').count()).toBe(1)
+
+    // Click the Drums clip -> opens clip editor in Bottom Dock -> Split into 2 clips -> Delete one -> Undo restores.
+    await p.locator('.inst-lane-drums .inst-clip').first().click()
+    await p.locator('.inst-clip-editor-drums').waitFor()
+    await p.locator('.inst-clip-editor-drums').getByRole('button', { name: 'Split' }).click()
+    expect(await p.locator('.inst-lane-drums .inst-clip').count()).toBe(2)
+    await p.locator('.inst-clip-editor-drums').getByRole('button', { name: 'Delete' }).click()
+    expect(await p.locator('.inst-lane-drums .inst-clip').count()).toBe(1)
     await p.keyboard.press(`${CMD}+z`)
-    expect(await blocks(p)).toEqual(['Chorus', 'Progression', 'Progression'])
-
-    // From the keyboard: the song is one Tab stop before the track; ←/→ move and edit, like a click.
-    await p.keyboard.press('Escape')
-    await p.locator('.track [tabindex="0"]').focus()
-    await p.keyboard.press('Shift+Tab')
-    const focused = () => p.locator(':focus').getAttribute('aria-label')
-    expect(await focused()).toMatch(/^Progression, bars? /)
-    await p.keyboard.press('ArrowLeft')
-    expect(await focused()).toBe('Chorus, bars 1 to 4')
-    expect(await current(p)).toBe('Chorus')
-    await p.keyboard.press('ArrowRight')
-    await p.keyboard.press('Enter')
-    expect(await current(p)).toBe('Progression')
-    expect(await p.locator('.song-block.selected').count()).toBe(1)
-  })
-
-  it('▶ Song plays the song without moving the editor; Space pauses and resumes it', async () => {
-    const p = await twoSections()
-    await drag(p, await center(chip(p, 'Chorus')), await center(p.locator('.song-lane')))
-    // Edit the Progression, which isn't in the song.
-    await chip(p, 'Progression').click()
-    await p.getByRole('button', { name: 'Play song' }).click()
-    await p.getByRole('button', { name: 'Pause song' }).waitFor()
-    // The chord track's playhead hides: what plays isn't the section on screen.
-    await p.waitForSelector('[data-playhead-scope][data-playhead-off]')
-    expect(await current(p)).toBe('Progression')
-    expect(await names(p)).toEqual(['C', 'F', 'G', 'Am'])
-    expect(await p.locator('button.play').getAttribute('aria-label')).toBe('Play')
-    await p.keyboard.press('Space')
-    await p.getByRole('button', { name: 'Play song' }).waitFor()
-    await p.keyboard.press('Space')
-    await p.getByRole('button', { name: 'Pause song' }).waitFor()
-    // The transport's Play switches to the section.
-    await p.locator('button.play').click()
-    await p.getByRole('button', { name: 'Play song' }).waitFor()
-    expect(await p.locator('button.play').getAttribute('aria-label')).toBe('Pause')
-    await p.keyboard.press('Shift+Space')
+    expect(await p.locator('.inst-lane-drums .inst-clip').count()).toBe(2)
   })
 })
 
@@ -473,16 +422,16 @@ describe('chord menu', () => {
   })
 })
 
-describe('an arranged song at every width', () => {
-  it('scrolls its chips and timeline sideways inside, never the page; the Export menu stays on screen', async () => {
+describe('a grouped multi-track song at every width', () => {
+  it('scrolls its timeline sideways inside, never the page; Export and Share stay on screen', async () => {
     const p = await start(full())
-    for (const label of [/^Verse /, /^Pre-chorus /, /^Chorus /, /^Bridge /]) {
-      await p.locator('.add-section .dropdown-trigger').click()
-      await p.getByRole('menuitem', { name: label }).click()
-    }
-    await p.locator('.song-arranger .panel-bar').click()
-    await p.getByRole('button', { name: /Add every section in order/ }).click()
-    expect(await p.locator('.song-block').count()).toBeGreaterThan(3)
+    await p.keyboard.press(`${CMD}+a`)
+    await createGroup(p)
+    await p.locator('.group-header').first().click()
+    await p.keyboard.press(`${CMD}+d`)
+    await p.getByRole('button', { name: 'Voicing', exact: true }).click()
+    await p.getByRole('button', { name: /Bass & Drums/ }).click()
+    expect(await p.locator('.group-header').count()).toBe(2)
     const overflow = () => p.evaluate<number>('document.documentElement.scrollWidth - window.innerWidth')
     for (const width of [320, 360, 375, 430, 600, 640, 768, 900, 1024, 1280]) {
       await p.setViewportSize({ width, height: 900 })
@@ -547,17 +496,17 @@ describe('phone chip rows', () => {
 })
 
 describe('phone header', () => {
-  it('is two rows that never re-wrap: logo + session, then the song button, Export and Share', async () => {
+  it('stays two clean rows: document & output on top, LCD transport & song settings below', async () => {
     const p = await start(full())
     for (const width of [320, 360, 375, 430, 600]) {
       await p.setViewportSize({ width, height: 800 })
       const top = async (selector: string) => Math.round((await p.locator(selector).boundingBox())!.y)
-      const [logo, session] = [await top('.logo-icon'), await top('.session-trigger')]
-      const [song, exp] = [await top('.song-menu .dropdown-trigger'), await top('.export-menu .dropdown-trigger')]
-      expect(Math.abs(logo - session), `${width}px: logo and session share a row`).toBeLessThan(12)
-      expect(Math.abs(song - exp), `${width}px: song button and Export share a row`).toBeLessThan(4)
-      expect(Math.abs(song - (await top('.share-menu .dropdown-trigger'))), `${width}px: and Share`).toBeLessThan(4)
-      expect(song, `${width}px: the song row is under the session row`).toBeGreaterThan(session + 20)
+      const [logo, session, exp] = [await top('.logo-icon'), await top('.session-trigger'), await top('.export-menu .dropdown-trigger')]
+      const [play, song] = [await top('.transport-lcd button.play'), await top('.song-menu .dropdown-trigger')]
+      expect(Math.abs(logo - session), `${width}px: logo and session share row 1`).toBeLessThan(12)
+      expect(Math.abs(session - exp), `${width}px: Export shares row 1`).toBeLessThan(12)
+      expect(Math.abs(play - song), `${width}px: Play and song LCD share row 2`).toBeLessThan(8)
+      expect(song, `${width}px: LCD row sits cleanly below top row`).toBeGreaterThan(session + 20)
       // The popover opens as a sheet that stays on screen.
       await p.locator('.song-menu .dropdown-trigger').click()
       const panel = await p.locator('.song-panel').boundingBox()
@@ -570,12 +519,12 @@ describe('phone header', () => {
 })
 
 describe('finding the next step', () => {
-  it('with no chord open, the details area says to click one; clicking one opens its ideas', async () => {
+  it('with no chord open, the dock prompts to click one; clicking one opens its ideas', async () => {
     const p = await start(full())
-    await p.locator('.details-hint').waitFor()
+    await p.locator('.dock-empty-prompt').waitFor()
     await p.mouse.click(...(await pointIn(p, 1, 0.5)))
-    await p.locator('.details-panel .ideas-grid').waitFor()
-    expect(await p.locator('.details-hint').count()).toBe(0)
+    await p.locator('.bottom-dock .ideas-grid').waitFor()
+    expect(await p.locator('.dock-empty-prompt').count()).toBe(0)
   })
 })
 
@@ -780,7 +729,7 @@ describe('undo covers instruments and tempo', () => {
   it('a whole volume drag is one undo step', async () => {
     const p = await start(full())
     const volume = p.locator('input[aria-label="Chords volume"]')
-    await p.locator('.instruments-panel .panel-bar').click()
+    await p.getByRole('tab', { name: 'Instruments' }).click()
     const before = await volume.inputValue()
     const box = await volume.boundingBox()
     if (!box) throw new Error('No slider')
@@ -793,7 +742,7 @@ describe('undo covers instruments and tempo', () => {
 })
 
 describe('sharing', () => {
-  const chipNames = (p: Page) => p.locator('.section-chip-name').allTextContents()
+  const groupNames = (p: Page) => p.locator('.group-header-name').allTextContents()
   const sessionName = (p: Page) => p.locator('.session-trigger').textContent()
   const notice = (p: Page, text: string | RegExp) => p.locator('.share-notice', { hasText: text })
   const sessionList = async (p: Page) => {
@@ -806,20 +755,21 @@ describe('sharing', () => {
 
   it('copies a link that opens the song as a new session in a fresh browser, never overwriting anything', async () => {
     const p = await start(full())
-    // Name the session, add a Chorus with a chord, arrange both.
+    // Name the session, group bars 1–4 as Verse, duplicate it into bars 5–8 and rename to Chorus.
     await p.locator('.session-trigger').click()
     await p.getByRole('button', { name: 'More options for Untitled session', exact: true }).click()
     await p.locator('.session-popup button', { hasText: 'Rename' }).click()
     await p.keyboard.type('Summer demo')
     await p.keyboard.press('Enter')
     await p.keyboard.press('Escape')
-    await p.locator('.add-section .dropdown-trigger').click()
-    await p.getByRole('menuitem', { name: /^Chorus / }).click()
-    await p.getByRole('button', { name: 'Add a chord' }).click()
-    await p.getByLabel('Type any chord').fill('Dm')
+    await p.keyboard.press(`${CMD}+a`)
+    await createGroup(p)
+    await p.locator('.group-header').first().click()
+    await p.keyboard.press(`${CMD}+d`)
+    await p.locator('.group-more').nth(1).click()
+    await p.getByRole('menuitem', { name: 'Rename' }).click()
+    await p.locator('.group-name-input').fill('Chorus')
     await p.keyboard.press('Enter')
-    await p.locator('.song-arranger .panel-bar').click()
-    await p.getByRole('button', { name: /Add every section in order/ }).click()
 
     // Share → Copy link.
     await p.context().grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -836,9 +786,8 @@ describe('sharing', () => {
     const q = await startAt(link)
     await notice(q, /Opened .Summer demo. from a link/).waitFor()
     expect(await sessionName(q)).toContain('Summer demo')
-    expect(await chipNames(q)).toEqual(['Progression', 'Chorus'])
-    expect(await names(q)).toEqual(['C', 'F', 'G', 'Am'])
-    expect(await q.locator('.song-block').count()).toBe(2) // the Song panel opens on an arranged song
+    expect(await groupNames(q)).toEqual(['Verse', 'Chorus'])
+    expect(await names(q)).toEqual(['C', 'F', 'G', 'Am', 'C', 'F', 'G', 'Am'])
     expect(await q.evaluate<string>('location.hash')).toBe('')
     // The blank session made on arrival is gone: only the shared one is listed.
     expect(await sessionList(q)).toEqual(['Summer demo'])

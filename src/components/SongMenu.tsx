@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { keyName } from '../music/theory'
 import type { Home, RankedHome } from '../music/home'
-import { sigLabel, type GridKey, type TimeSignature } from '../music/timeline'
+import { sigLabel, type TimeSignature } from '../music/timeline'
 import { KeyPanel } from './KeyPanel'
 import { MetronomeIcon } from './Icons'
-import { TempoInput, TimingFields } from './OptionsMenu'
+import { TempoInput } from './OptionsMenu'
+import { TimeSignatureControl } from './TimeSignatureControl'
 import { useDropdown } from './useDropdown'
 
 type Props = {
@@ -19,12 +20,6 @@ type Props = {
   onBpm: (bpm: number) => void
   sig: TimeSignature
   onSig: (sig: TimeSignature) => void
-  bars: number
-  onBars: (bars: number) => void
-  /** The Length row's label: "Length of Chorus" once the song has several sections (each has its own). */
-  lengthLabel: string
-  gridKey: GridKey
-  onGrid: (key: GridKey) => void
   metronomeOn: boolean
   onMetronome: () => void
   metronomeVolume: number
@@ -32,10 +27,9 @@ type Props = {
 }
 
 /**
- * The song's settings behind one button that shows their values ("C minor · 120 BPM · 4/4"):
- * the key on the left, everything else on the right (tempo, time signature, length, grid,
- * metronome). They're read often and changed rarely, so one button replaces five controls
- * and the rest of the screen stays still. The trigger keeps the key suggestion's dot.
+ * Song-wide settings behind one LCD-style readout ("D minor · 118 BPM · 4/4"):
+ * Key & mood on the left, tempo, time signature and metronome volume on the right.
+ * Per-section length and timeline snap grid live on the stage strip above the track.
  */
 export function SongMenu({
   home,
@@ -47,11 +41,6 @@ export function SongMenu({
   onBpm,
   sig,
   onSig,
-  bars,
-  onBars,
-  lengthLabel,
-  gridKey,
-  onGrid,
   metronomeOn,
   onMetronome,
   metronomeVolume,
@@ -67,15 +56,15 @@ export function SongMenu({
   return (
     <div className="dropdown song-menu" ref={rootRef}>
       <button
-        className="dropdown-trigger"
+        className="dropdown-trigger song-lcd-trigger"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Song settings: ${key}, ${bpm} BPM, ${sigLabel(sig)}`}
-        title={`Key, tempo, time signature, length, grid and metronome. ${home.tonic} is home: colors, numerals and "in key" are measured against it.`}
+        title={`Key, tempo, time signature and metronome volume. ${home.tonic} is home: colors, numerals and "in key" are measured against it.`}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="trigger-value">
-          {key}
+          <span className="trigger-key">{key}</span>
           <span className="trigger-sep" aria-hidden>
             {' · '}
           </span>
@@ -104,7 +93,9 @@ export function SongMenu({
                 <span className="tempo-unit">BPM</span>
               </span>
             </label>
-            <TimingFields sig={sig} onSig={onSig} bars={bars} onBars={onBars} lengthLabel={lengthLabel} gridKey={gridKey} onGrid={onGrid} />
+            <span className="field field-time">
+              <TimeSignatureControl sig={sig} onChange={onSig} />
+            </span>
             <div className="home-section-label">Metronome</div>
             <div className="field">
               <button

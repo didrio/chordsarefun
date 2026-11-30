@@ -15,7 +15,7 @@ import {
   type SessionMeta,
 } from './session'
 import { DEFAULT_TRACK } from './track'
-import { addSection, insertBlocks, MAIN_SECTION, packSongHistory, sectionTrack, songFromTrack, songTicks, withSectionTrack } from './song'
+import { createGroup, packSongHistory, songFromTrack, songTicks, type Song } from './song'
 import { makeChord } from './music/chord'
 import { applyGroove, DEFAULT_GROOVE, GROOVES } from './music/grooves'
 
@@ -148,15 +148,14 @@ describe('sessionMusic', () => {
 })
 
 describe('sessions hold songs', () => {
-  /** A saved song (packed, as the workspace saves it): an empty main section and a Chorus with `n` chords in D minor. */
-  const song = (n: number) => {
-    const base = addSection({ ...songFromTrack(DEFAULT_TRACK), tonic: 'D', mode: 'aeolian' as const, bpm: 101 }, 'chorus', 'Chorus', MAIN_SECTION)
-    const clips = history(n).present.clips
-    return withSectionTrack(base, 'chorus', { ...sectionTrack(base, 'chorus'), clips })
-  }
+  const BAR = 1920
+  const song = (n: number) => ({
+    ...songFromTrack({ ...DEFAULT_TRACK, tonic: 'D', mode: 'aeolian', bpm: 101 }),
+    clips: history(n).present.clips,
+  })
   const store = (id: string, n: number) => save(`${sessionPrefix(id)}track`, packSongHistory({ past: [], present: song(n), future: [] }))
 
-  it('finds work and the key in any section', () => {
+  it('finds work and the key', () => {
     store('s', 2)
     expect(hasWork('s')).toBe(true)
     expect(sessionKey('s')).toBe('D minor')
@@ -165,30 +164,22 @@ describe('sessions hold songs', () => {
     expect(sessionKey('blank')).toBeNull()
   })
 
-  it('plays the section being edited, or the first with chords', () => {
+  it('plays an ungrouped progression on a loop and lists its chords', () => {
     store('s', 2)
-    expect(sessionMusic('s')).toMatchObject({ bpm: 101, names: ['C', 'C'] })
-    save(`${sessionPrefix('s')}section`, MAIN_SECTION)
-    expect(sessionMusic('s')?.names).toEqual(['C', 'C'])
+    expect(sessionMusic('s')).toMatchObject({ bpm: 101, isSong: false, names: ['C', 'C'] })
     store('blank', 0)
     expect(sessionMusic('blank')).toBeNull()
-    // Both have chords: the one being edited plays.
-    const both = song(1)
-    const withMain = withSectionTrack(both, MAIN_SECTION, { ...sectionTrack(both, MAIN_SECTION), clips: [{ id: 'f', chord: makeChord('F', ''), start: 0, length: 1920 }] })
-    save(`${sessionPrefix('both')}track`, packSongHistory({ past: [], present: withMain, future: [] }))
-    save(`${sessionPrefix('both')}section`, 'chorus')
-    expect(sessionMusic('both')?.names).toEqual(['C'])
-    save(`${sessionPrefix('both')}section`, MAIN_SECTION)
-    expect(sessionMusic('both')?.names).toEqual(['F'])
   })
 
-  it('plays the whole song once parts are arranged, listing its parts', () => {
-    const arranged = insertBlocks(insertBlocks(song(2), 0, ['chorus'], ['b1']), 1, ['chorus', MAIN_SECTION], ['b2', 'b3'])
-    save(`${sessionPrefix('arr')}track`, packSongHistory({ past: [], present: arranged, future: [] }))
+  it('plays a grouped song once and lists its groups', () => {
+    let grouped: Song = { ...song(2), bars: 8 }
+    grouped = createGroup(grouped, 'g1', 'Verse', 0, 4 * BAR)
+    grouped = createGroup(grouped, 'g2', 'Chorus', 4 * BAR, 4 * BAR)
+    save(`${sessionPrefix('arr')}track`, packSongHistory({ past: [], present: grouped, future: [] }))
     const m = sessionMusic('arr')!
-    expect(m.names).toEqual(['Chorus', 'Chorus', 'Progression'])
-    expect(m.segments).toHaveLength(3)
-    expect(m.totalTicks).toBe(songTicks(arranged))
+    expect(m.isSong).toBe(true)
+    expect(m.names).toEqual(['Verse', 'Chorus'])
+    expect(m.totalTicks).toBe(songTicks(grouped))
     expect(m.bpm).toBe(101)
   })
 })

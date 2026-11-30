@@ -25,8 +25,10 @@ type Props = {
   /** "Your instruments": the open session's groove and tempo. */
   groove: GrooveSettings
   bpm: number
+  /** True when other sections already have chords: offer to keep the song's shared tempo. */
+  multiSection?: boolean
   /** Take a progression's chords, instruments, or both (one undo step); the caller closes the window. */
-  onUse: (prog: Progression, parts: ProgressionParts) => void
+  onUse: (prog: Progression, parts: ProgressionParts, keepBpm?: boolean) => void
   /** Before hearing one: pause the song if it's playing, so they never play over each other. */
   onBeforePreview: () => void
   onClose: () => void
@@ -41,10 +43,11 @@ const BOTH: ProgressionParts = { chords: true, instruments: true }
  * from the selected one at the bottom: its chords, its instruments and tempo, or both. Clicking a
  * row plays it on a loop, with its own instruments or yours ("Hear with", saved globally).
  */
-export function ProgressionBrowser({ tonic, groove, bpm, onUse, onBeforePreview, onClose }: Props) {
+export function ProgressionBrowser({ tonic, groove, bpm, multiSection = false, onUse, onBeforePreview, onClose }: Props) {
   const [genre, setGenre] = useState<Genre | 'all'>('all')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [keepBpm, setKeepBpm] = useState(multiSection)
   const [hearWith, setHearWith] = usePersistentState<HearWith>('progressionHearWith', 'own', (v) => v === 'own' || v === 'yours')
   /** The progression being heard (its ▶ shows ■), and which of its chords is sounding. */
   const [hearing, setHearing] = useState<{ id: string; at: number } | null>(null)
@@ -114,7 +117,7 @@ export function ProgressionBrowser({ tonic, groove, bpm, onUse, onBeforePreview,
       // Enter = Use both, on the focused row (or the selected one, from the search box).
       e.preventDefault()
       const prog = at >= 0 ? rows[at] : selected
-      if (prog) onUse(prog, BOTH)
+      if (prog) onUse(prog, BOTH, keepBpm)
     }
   }
 
@@ -137,7 +140,7 @@ export function ProgressionBrowser({ tonic, groove, bpm, onUse, onBeforePreview,
           aria-current={prog.id === selected?.id}
           title="Hear it (double-click to use its chords and instruments)"
           onClick={() => pick(prog)}
-          onDoubleClick={() => onUse(prog, BOTH)}
+          onDoubleClick={() => onUse(prog, BOTH, keepBpm)}
         >
           <span className="session-title-line prog-title-line">
             <span className="session-title">{prog.name}</span>
@@ -252,16 +255,24 @@ export function ProgressionBrowser({ tonic, groove, bpm, onUse, onBeforePreview,
       </section>
 
       <footer className="session-browser-foot prog-foot">
-        <span className="muted" role="status">
-          {selected
-            ? `${selected.name} · ${keyName(tonic, selected.mode)} · ${selectedPreset?.name}, ${selected.bpm} BPM`
-            : 'Click a progression to hear it, then take what you like.'}
+        <span className="prog-foot-left">
+          <span className="muted" role="status">
+            {selected
+              ? `${selected.name} · ${keyName(tonic, selected.mode)} · ${selectedPreset?.name}, ${selected.bpm} BPM`
+              : 'Click a progression to hear it, then take what you like.'}
+          </span>
+          {multiSection && (
+            <label className="prog-keep-bpm" title="Tempo is shared across the whole song">
+              <input type="checkbox" checked={keepBpm} onChange={(e) => setKeepBpm(e.target.checked)} />
+              Keep song tempo ({bpm} BPM)
+            </label>
+          )}
         </span>
         <span className="prog-use">
           <button
             disabled={!selected}
             title="Replace your chords with these, in its scale. Keeps your instruments and tempo."
-            onClick={() => selected && onUse(selected, { chords: true, instruments: false })}
+            onClick={() => selected && onUse(selected, { chords: true, instruments: false }, true)}
           >
             Use chords
           </button>
@@ -269,18 +280,18 @@ export function ProgressionBrowser({ tonic, groove, bpm, onUse, onBeforePreview,
             disabled={!selected}
             title={
               selected
-                ? `Switch to its instruments (${selectedPreset?.name}) and tempo (${selected.bpm} BPM). Keeps your chords.`
-                : 'Switch to its instruments and tempo. Keeps your chords.'
+                ? `Switch to its instruments (${selectedPreset?.name})${keepBpm ? '' : ` and tempo (${selected.bpm} BPM)`}. Keeps your chords.`
+                : 'Switch to its instruments. Keeps your chords.'
             }
-            onClick={() => selected && onUse(selected, { chords: false, instruments: true })}
+            onClick={() => selected && onUse(selected, { chords: false, instruments: true }, keepBpm)}
           >
             Use instruments
           </button>
           <button
             className="primary"
             disabled={!selected}
-            title={`Its chords, instruments and tempo (Enter). ${UNDO_KEY} undoes it.`}
-            onClick={() => selected && onUse(selected, BOTH)}
+            title={`Its chords and instruments${keepBpm ? ' (keeping song tempo)' : ' and tempo'} (Enter). ${UNDO_KEY} undoes it.`}
+            onClick={() => selected && onUse(selected, BOTH, keepBpm)}
           >
             Use both
           </button>

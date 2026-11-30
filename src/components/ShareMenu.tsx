@@ -58,9 +58,10 @@ export function ShareMenu({ song, name, disabled }: Props) {
       await navigator.clipboard.writeText(link)
       setCopied('copied')
     } catch {
-      // No clipboard here (blocked, or not https): select the link so ⌘C / Ctrl+C copies it.
+      // Fallback for restricted contexts: select and attempt legacy copy before asking for ⌘C.
       field.current?.select()
-      setCopied('press')
+      const ok = typeof document.execCommand === 'function' && document.execCommand('copy')
+      setCopied(ok ? 'copied' : 'press')
     }
   }
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'

@@ -4,9 +4,8 @@ Living, ordered backlog. One ticket per session: `/clear` → `/start Tn` → wo
 session updates this file and picks the next ticket, so each new session starts with a small, clear context.
 Rules: `.claude/skills/wrap/SKILL.md`. Capture ideas any time with `/ticket`.
 
-**Next:** T34 — Silent song previews in the sessions window (Opus · high · plan mode on), once you've saved a
-backup from the live site ("Back up all sessions") and can say where it is. Up next is otherwise empty: pick from the
-Backlog with `/ticket`.
+**Next:** T38 — Timeline polish on phones (Sonnet · medium · plan mode off), then T34 once you've saved a backup
+from the live site.
 Still to check on the live site: a Share link's preview card in Messages/Discord, an iPhone (Share…, silent switch),
 Cloudflare Web Analytics; T33's install/offline (Chrome's install icon, airplane mode after one visit, iPhone Add to
 Home Screen → welcome → import a backup from Files, and whether backup/WAV downloads work in the installed iPhone app).
@@ -17,78 +16,15 @@ _None._
 
 ## Up next
 
-### The redesign (T15–T22): where it's heading
-
-Agreed with the owner on 2026-11-16 after a UX review. Fewer controls at the same level; progressions and
-instruments become one idea (each progression comes with its own instruments and tempo, and you take the chords,
-the instruments, or both); chord details always in the same place. Target layout (desktop):
-
-```
-🎹 create a chord progression (i)  [My song ▾]              [C minor · 120 BPM · 4/4 ▾] [⤓ MIDI]
-[▶][■][⟲]  [↶][↷]  [+ Add chord]          [🎲 Random: Chords│Instruments│Both] [Browse progressions]
-1            2            3            4                                       (track, full width)
-[ Cm       ][ Eb       ][ Bb       ][ Fm       ]
-── ▸ Voicing   All 4 chords   Inversion [↓ Lower][Higher ↑]  Octave [↓][↑]  [Smooth voicing] ──
-── ▸ Instruments   [Pop ▾]    (open: Chords │ Bass │ Drums strips, swing) ───────────────────
-── chord details: always here, fixed height, under Instruments ──────────────────────────────
-▶ Cm  i  C Eb G   In key · Every note is in C minor…   ↺ Back to Fm     [Type a chord…] [⋯]
-Ideas for this spot │ Variations of C │ Notes                           Before Eb, at the start.
-```
-
-The chord details stay under Instruments (owner, 2026-11-17: the "directly under the track" idea was dropped).
-On screen it's "Instruments"; the code can keep calling it `groove`. Owner's decisions: the song button
-shows its values (not an icon); MIDI keeps its own button; chord details never close (no X); all randomizing sits
-in one group of three. Agent's calls the owner accepted: the right-click menu holds *actions* on chords, not the
-ideas (menus close after one pick, and trying ideas one after another is the core loop); clicking an idea uses it
-and plays it in place, so the card ▶ goes (reverses T2's decision). Every ticket keeps phones working (the `e2e`
-widths), updates `AGENTS.md` (including the design decisions it reverses) and adds tests next to changed rules.
-T16–T22 are done (the redesign is complete).
-
-### Songs (T23–T25): where it's heading
-
-Agreed with the owner on 2026-11-17. When writing a song you have a chorus and want to try verses and pre-choruses
-against it, hear them in order and export it all. A session becomes a **song**: one or more **sections** (a
-progression with a label: Intro, Verse, Pre-chorus, Chorus…), arranged on a **song timeline**. A session with one
-unnamed section and nothing arranged is exactly today's app; existing users see one slim collapsed bar.
-
-```
-── ▸ Song   [Verse] [Pre-chorus] [Chorus●]  [+ Section ▾]                       [▶ Song] 2:08 ──
-   (open)  1        5        9            17        21           29
-           [ Intro ][ Verse        ][ Pre ][ Chorus     ][ Verse        ][ Chorus     ]   ← song timeline
-1            2            3            4                                  (chord track: the Chorus)
-[ Cm       ][ Eb       ][ Bb       ][ Fm       ]
-── ▸ Voicing ── / ── ▸ Instruments (the Chorus's) ── / ── chord details ──
-```
-
-Owner's decisions:
-- **Shared song-wide**: key, tempo, time signature (the "C minor · 120 BPM · 4/4" button is the song's).
-  **Per section**: chords, length (bars), instruments.
-- **Repeats are linked**: two Chorus blocks are the same Chorus (edit once, every Chorus changes). "Make a new
-  section from this" forks an independent copy ("Chorus 2").
-- **The song area is on top**, between the toolbar and the chord track, collapsed by default (song first, then
-  chords, then one chord).
-- **Three tickets**, not one shot. T23, T24 and T25 are all done.
-
-Agent's calls the owner accepted (in the proposal):
-- **Model** (`src/song.ts`, new, pure): `Section = { id, name: string | null, clips, bars, groove }`,
-  `Block = { id, section }` (start/length derived, back to back), `Song = { tonic, mode, sig, bpm, sections,
-  arrangement: Block[] }`, the undoable document. **`Track` stays** as "one section seen with the song's shared
-  settings": lenses `sectionTrack(song, id): Track` and `withSectionTrack(song, id, track): Song` (shared fields
-  → song, the rest → section; same object back when nothing changed, like `withMusic`) keep `App.tsx`,
-  `progressionTrack`, `planDrop` etc. unchanged.
-- **One undo history for the whole song.** Undoing an edit in another section switches the editor to it
-  (`changedSection(a, b)`), so undo never changes something off screen.
-- **Storage**: same `track` key, migrated on read (`readHistory` → `migrateSong`: a stored Track becomes a Song
-  with one unnamed section, fixed id `main`, empty arrangement, across the whole history). The edited section
-  is session UI state (new `section` key in `SESSION_KEYS`), not history.
-- **The song timeline is not the chord `Timeline`**: chords live on a fixed length with gaps, resizing and a
-  grid; the song is a variable-length list with none of those. Reuse `selection.ts` (generalized from `Clip` to
-  `{ id, start }`), `ChordMenu`, `Panel`, the drag-label pattern, ruler/playhead CSS, the shortcut table.
-- **One transport, never two things playing**: `playScope: 'section' | 'song'`. Transport Play plays the edited
-  section (as today), **▶ Song** plays the arrangement; starting one stops the other. Space pauses whatever plays,
-  and when stopped resumes the scope used last; Stop returns to that scope's start; Loop applies to either.
-  The editor never jumps while the song plays: the chord track shows its playhead only while the edited section
-  is the one sounding.
+### T38 — Timeline polish on phones
+- **Status:** ready
+- **Session:** Sonnet · medium · plan mode off
+- **Goal:** the timeline is comfortable at 375px with Voicing and Bass & Drums open.
+- **Found in T36 QA (375×812):** the track headers (`.track-headers`, 6.75rem) take about a third of the width and
+  truncate ("Ch…", "Dru…"); at Fit (8 bars) chord names truncate ("C…", "A…"). Ideas: narrower headers on phones
+  (icon/initial + mute, volume in a popover), and open on fewer bars on narrow screens. Also untested: dragging the
+  zoom grip (`.zoom-grip`) and group headers by touch.
+- **Done when:** screenshots at 375px read cleanly with every lane open; the e2e width checks still pass.
 
 ### T34 — Silent song previews in the sessions window (live site)
 - **Status:** ready once the owner has saved a backup
@@ -108,9 +44,15 @@ Agent's calls the owner accepted (in the proposal):
   cancels ramps already scheduled (matters when a part is off in one block and on in another, in an order the test
   song didn't have); `sessionMusic` choosing segments whose sections have no chords; a part at volume 0.
   Song previews now play once (`passes: 1` in `SessionBrowser.tsx` `hear`).
+  **T36 rewrote what a preview plays** (no sections or blocks: one chords segment plus a segment per bass/drum lane
+  clip, `songSegments`), so re-test with the owner's backup first; the old suspects may be gone.
 
 ## Backlog
 
+- Owner's call (T36): bring back **linked repeats** (a Chorus copy that follows the original, Ableton-style "make
+  unique" to split it) on top of groups? Today every duplicate is an independent copy.
+- Keyboard access for **group headers and Bass/Drums clips** (T36 dropped T31's keyboard-reachable song blocks):
+  roving Tab stop, Enter/arrow keys, spoken names. `Timeline.tsx` group rail, `InstrumentTracks.tsx`.
 - Empty-space menu (T35) has only Fill space; the owner plans more rows (e.g. "Add a chord here", paste). Rows go in
   `spaceMenuGroups` (App.tsx). Also owner's call: should Double grow the section (4 → 8 bars) when it doesn't fit,
   instead of being disabled? Today the fixed-length rule wins.
@@ -137,6 +79,8 @@ Agent's calls the owner accepted (in the proposal):
 
 ## Done
 
+- T37 — Pack the saved undo history again — 2026-11-30 — T36 had stopped packing (every step a whole song: a 32-bar song's full history 2.16M chars of the ~5M every session shares); now each distinct chord, group, lane clip and groove is saved once and steps point at them (`{ v: 2, items }`, `packSongHistory` in `song.ts`): 152k. Reads plain and T23 section-pooled histories; a dangling index invalidates the save. 6 unit tests. Unticketed until found in T36's finishing pass; owner's call to fix before deploying.
+- T36 — Single-timeline revamp — 2026-11-30 — built by Gemini, finished here: one zoomable timeline for the whole song (`ZoomNavigator`, up to 128 bars) with **groups** (labeled spans; move/copy with their chords, resize, loop, rename, color, ungroup, delete) replacing sections + song lane; **Bass & Drums lanes** with their own clips (`InstrumentTracks.tsx`, `Segment.parts`); Voicing lane fused under the chords; one bottom dock (`BottomDock.tsx`) instead of the details + Instruments panels; top bar with the transport; `RandomMenu`; share links v2 (v1 still opens); old sessions migrate (sections → groups). Finishing: e2e fixed (viewport-relative `barPoint`, group flows; no app bugs), QA at 1280/900/375 (phone polish → T38), AGENTS.md rewritten for the new model. Reversed owner decisions, recorded in AGENTS.md: repeats are copies (not linked), the chord sound is song-wide, the song grows. Owner tried it live and confirmed bass & drums by ear.
 - T35 — Track and section editing batch — 2026-11-30 — owner's list, unticketed: marquee select on empty track space; group resize from one selected chord's edge (`resizeClips`); right-click empty space → Fill space (`fillSpace`); Double / Half length in the chord menu (`scaleClips`: ripple, gaps between selected chords scale, disabled when it won't fit; the track never grows, agent's call); Voicing bar down to Smooth voicing; section chips drag to reorder (`moveSection`), chip menu "Duplicate" (blocks keep "Make a new section from this") and Color… (`ColorMenu`, 12 swatches incl. the kind colors + custom picker); sections store a distinct color picked at creation (`color.ts`, OKLab farthest-point). Unit + e2e added. Owner to try: marquee and group resize feel, Double on a full track, the custom picker.
 - T33 — Installable / offline app — 2026-11-17 — `display: standalone`; our own service worker written by the build (`serviceWorker.ts` + a `vite.config.ts` plugin, versioned by file contents; page network first with a 3 s fallback, files cache first, `ignoreVary`), registered in production (`pwa.ts`); an open tab gets "A new version is ready · Reload" (`UpdateNotice`); the installed app on fresh storage shows a welcome that imports a backup (`InstalledWelcome`, `isFreshStorage`, `readImport` shared with the sessions window); help footer says it works offline with an Install button / iPhone hint; `_headers` no-cache for `sw.js` and the page. e2e `offline.e2e.ts` on a real build (offline reload, deploys, welcome import). Owner's calls: standalone + welcome, notice + Reload, help-popover line. Not tried on a real iPhone.
 - T31 — Keyboard access to chords and song blocks — 2026-11-17 — the chord track and the song lane are each one Tab stop (roving tabindex, listbox/option); Enter = click, ←/→ step from the focused chord/part with focus following, Shift+F10 / Menu key opens the menu; plain-words names (`clipSpokenName`, `blockSpokenName`: "Cm7, bar 1, in key", "Chorus, bars 5 to 8"); a polite live region announces drops (`doneLabel`) and keyboard edits; focus ring hugs chords/blocks; e2e for both lanes. Also (owner's ask): song previews in the sessions window play the whole song once (progressions loop) with a "Song · 2:08" tag; the reported silent song preview wasn't reproduced (T34). Not tried with a real screen reader.
@@ -162,5 +106,3 @@ Agent's calls the owner accepted (in the proposal):
 - T14 — Session rows list their chords — 2026-11-16 — every row shows its chords (the sounding one lights up while heard) with key · folder · edited on the right (under the chords on phones); "4 chords" is gone.
 - T13 — Session preview loops — 2026-11-16 — the sessions window's ▶ loops the session (seamless, audio-clock scheduled pass by pass) until ■, closing the window or opening a session.
 - T12 — Hear a session from the sessions window — 2026-11-16 — ▶ on each row plays that session once exactly as its own Play would (its tempo, groove, sounds, drums, mix; own sound graph, ■ stops), shows the chord names with the sounding one lit, pauses the song first.
-- T11 — Detect key, silent session switch, sessions window, backups — 2026-11-16 — Key menu "Detect from your chords" (best match + major/minor second opinions, re-label only); `silenceAll` on session switch (progression/"in place" previews used to keep playing into the next session); the sessions dropdown became a modal window (folders, favorites, sort, search, inline rename/delete, no more "Unsaved session", blank sessions clean up); "Back up all sessions" / "Import backup…" (never overwrites, taken names get "(imported)"). Owner to listen once that switching sessions is silent.
-- T10 — Key-change notice without moving the track — 2026-11-15 — `HomeNotice` is a fixed bottom-center bar (z-index 15), so the track never moves; clicking it keeps the selection; `e2e` case checks `.track` top before/after.

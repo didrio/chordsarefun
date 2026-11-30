@@ -84,21 +84,30 @@ colors, fit dots and plain-language reasons, always relative to Home.
 
 ## Core model: the workspace
 
-- **A session is a song** (`src/song.ts`, T23): one or more **sections** (a progression with a label: Intro,
-  Verse, Chorus…; `Section = { id, name, clips, bars, groove }`) and, from T24, an **arrangement** (`Block[]`,
-  `{ id, section }`: where sections play in the song; two blocks of one section are the same music). **Shared
-  song-wide**: key (tonic + mood), tempo, time signature (the "C minor · 120 BPM · 4/4" button is the song's).
-  **Per section**: chords, length (bars), instruments. A session from before songs is one unnamed section (id
-  `main`, shown as "Progression") with nothing arranged: exactly the app as it was.
-- **One section is edited at a time, as a `Track`**: `sectionTrack(song, id)` is the section seen with the song's
-  shared settings, `withSectionTrack(song, id, track)` writes it back (shared fields → song, the rest → section;
-  other sections keep their objects; the same song back when nothing changed). So `planDrop`, `progressionTrack`
-  and every chord edit work on a Track and never know about songs. Song-wide changes (key, meter, moving every
-  chord to a new key) are song functions (`rescaleSong`, `mapSongChords`).
-- **One workspace**: a single horizontal track = the chord progression of the section being edited.
-- **Fixed length** in bars of a chosen time signature (1, 2, 4 or 8 bars). Playback
-  time depends only on bars, time signature and BPM, **never on how many chords there
-  are**. Adding chords subdivides the same span; it never makes the track longer.
+- **A session is a song on one timeline** (`src/song.ts`, T36: the "single-timeline revamp", which replaced T23–T24's
+  sections + arrangement). `Song = { tonic, mode, sig, bpm, bars, groove, clips, groups, bassClips, drumClips }`:
+  - `clips`: **every chord of the song on one flat timeline** of `bars` bars.
+  - `groups`: optional labels over spans of time (`{ id, name, start, length, color }`: Intro, Verse, Chorus…),
+    like DAW folder/arrangement markers. They **never overlap** each other (`canPlaceGroup`) but are *decoupled* from
+    the chords: a group's chords are simply the ones whose middle is inside it (`clipsInRange`). A chord can sit
+    outside every group.
+  - `groove`: one set of instruments for the whole song (the chord sound, pattern and mix; the default bass/drums).
+  - `bassClips` / `drumClips`: the Bass and Drums lanes. `null` = one implicit clip over the whole song using
+    `groove` (`effectiveBassClips` / `effectiveDrumClips`, ids `__implicit_*`); the first edit of a lane makes its
+    clips real (`materializeSpans`). Each clip has its own pattern (and bass sound), so bass and drums can drop
+    out, change or start mid-bar independent of the chords and the groups.
+- **Old data migrates losslessly** (`migrateSong`): a pre-song Track becomes a song with no groups; a T23–T35 song
+  with sections is laid out in arrangement order (or section order if nothing was arranged), each part becoming a
+  group with its own copy of the chords; if sections had different grooves, their bass/drums become lane clips
+  (per-section *chord* sounds collapse to the first part's). Repeats that used to be linked become independent copies.
+- **Chord edits still work on a `Track`**: `songAsTrack(song)` / `withTrack(song, track)` (the same song back when
+  nothing changed), so `planDrop`, the progression helpers and every chord edit never know about groups.
+  Song-wide changes are song functions (`rescaleSong`, `mapSongChords`, `applySongGroove`, `setSongBars`).
+- **Length**: the song is `bars` long (the Length picker offers 1, 2, 4, 8, 12, 16, 24, 32; up to `MAX_SONG_BARS` =
+  128). Playback time depends only on bars, time signature and BPM, **never on how many chords there are**: adding
+  chords subdivides the same span. The song only grows when you ask for room: creating, moving, resizing or
+  duplicating a group past the end extends it (`ensureBars`). Shortening trims chords, groups and lane clips
+  (`setSongBars`).
 - Each chord is a **clip** (`{ id, chord, start, length }`). Clips never overlap and
   never extend past the track. Gaps (silence) are allowed. `chord: null` is an **empty
   clip**: a silent placeholder waiting for a chord (see Empty clips); analysis, home
@@ -147,18 +156,18 @@ colors, fit dots and plain-language reasons, always relative to Home.
 
 ### Chord inspector, notes lane, progressions
 
-- The **details panel** (like Ableton's detail view) is **always there**, under Voicing and Instruments
-  (the owner's choice: it stays there), at a fixed height (25rem on desktop). It has no X
+- The **bottom dock** (`BottomDock.tsx`, like Ableton's detail view; T36 merged the details panel and the
+  Instruments panel into it) is **always there**, under the timeline, at a fixed height (24.75rem on desktop). It has no X
   (`panelOpen` is retired; its key stays in `SESSION_KEYS` for cleanup). It shows the **inspected
   clip**: the last clip selected on its own. Selecting a clip, adding one (double-click, + New, copy)
   or stepping with ←/→ switches it; clicking elsewhere or Esc only deselects (so nothing jumps). With
   no chord inspected, an empty track, or several clips selected, **the same frame shows an empty state**
   (`p.details-hint` in `App.tsx`, dashed): "Click a chord to hear it and see ideas for that spot" ("Tap" on
   touch screens, `TAP`), what a selection can do (drag, copy-drag, duplicate, inversion, delete), or
-  "Chord details show up here once there's a chord on the track". The group voicing buttons are in
-  Voicing. The inspected clip gets a dashed outline on the track while it isn't selected.
+  "Chord details show up here once there's a chord on the track" (an empty track shows quick starters instead;
+  several chords selected show the batch bar; see Visual design). The inspected clip gets a dashed outline on the track while it isn't selected.
 - Inspector (`ChordInspector.tsx`): **one layout for chords and empty clips**: a header
-  strip, then three tabs. The panel is **always the same height** (25rem on desktop):
+  strip, then three tabs. The dock is **always the same height**:
   the tab content scrolls inside it.
   - **Header** (always visible): ▶, name ("Pick a chord" for an empty one), roman, notes
     (+ "bass E"), and **one line** under the name: the fit badge, a tension badge only
@@ -211,16 +220,17 @@ colors, fit dots and plain-language reasons, always relative to Home.
   A slash always sets the bass, never an inversion. Typed chords and ideas are moved to
   the octave nearest the other chords (like dropped chords; `fitOctave`); the inversion
   you chose is kept.
-- Notes lane (`NotesLane.tsx`, in the **Voicing** panel): a piano roll (**clicking a chord's notes selects that chord**,
+- Notes lane (`NotesLane.tsx`, the **Voicing** lane fused under the chord track, toggled from the stage strip,
+  across the whole song with a tinted band per group): a piano roll (**clicking a chord's notes selects that chord**,
   same modifiers as the track: Shift range, ⌘/Ctrl toggle; the lane is in `KEEPS_SELECTION`) on the
   track's time axis showing what the
   chords part plays for each clip (its voicing, plus a slash chord's low bass note when
   the Bass part is off; empty clips show nothing), out-of-key notes striped, lines from each note to the nearest note of
-  the next chord. Individual notes are edited only in the inspector; the Voicing buttons
-  adjust **whole chords**:
-  - The Voicing panel's **header bar holds only Smooth voicing** (it works while collapsed); the rest of the bar is
-    the collapse button, right up to it (T35: the owner removed the Inversion/Octave buttons and the scope label).
-    Inversion and octave live in the chord menu and on the keys: ↓/↑ and Shift+↓/↑ (`shiftOctave` = inversion ±
+  the next chord. Individual notes are edited only in the inspector; the lane adjusts **whole chords**:
+  **drag a chord's notes up/down** to change its inversion (Shift+drag: octaves; one undo step per drag), or the
+  small ↑/↓ buttons on the selected chord.
+  - **Smooth voicing** sits on the stage strip beside the Voicing toggle (it works with the lane hidden).
+    Inversion and octave also live in the chord menu and on the keys: ↓/↑ and Shift+↓/↑ (`shiftOctave` = inversion ±
     note count) act on the selection, or every chord when nothing is selected; they move together (if any can't,
     none do; announced with `voicingScope`). Clips have no buttons of their own.
   - "Smooth voicing" picks inversions so chords move least (`smoothVoicing`): the
@@ -234,8 +244,8 @@ colors, fit dots and plain-language reasons, always relative to Home.
   centered nearest the average of all the other chords (`fitOctave`), in the drag preview
   too. With no other chords it centers around C4 (middle C), not C3.
   Existing chords are never re-voiced automatically (that's the Smooth voicing button).
-- **The progression browser** (`ProgressionBrowser.tsx`, T19; opened by **Browse progressions** on the right of
-  the main toolbar, or the empty track's "Start from a progression"): a modal window like the sessions window
+- **The progression browser** (`ProgressionBrowser.tsx`, T19; opened by **Progressions** on the stage strip, a
+  group's **Fill with progression…**, or the empty track's "Start from a progression"): a modal window like the sessions window
   (`Modal.tsx`). ~180 progressions (no two with the same chords in the same mood; a test enforces it), curated
   most common first within each genre (`progressions.ts`), genres ordered most common first. Left: **All** + the
   9 genres with counts (chips on phones; the picked chip scrolls fully into view, also on open). Head: search (`searchProgressions`: every word must appear in the name,
@@ -248,13 +258,14 @@ colors, fit dots and plain-language reasons, always relative to Home.
   (`previewSession`, until ■; the sounding chip lights up, like hearing a session; it pauses the song first);
   ↑/↓ (from the search box too) move the selection and keep playing if something was playing. The footer
   (always there; buttons disabled until a row is selected) takes what you like, each one undo step
-  (`progressionTrack`, through `songWithProgression`: always into the section being edited) that closes the
+  (`songWithProgression`: into the whole song, or into one group's span when opened from that group's **Fill with
+  progression…**, keeping every chord outside it) that closes the
   window: **Use chords** (its chords, **an octave up**, around C4, root
   position, `progressionChords`, one chord per bar repeated while it fits or shared evenly on shorter tracks,
   on your length and meter, in its scale; your instruments and tempo stay), **Use instruments** (its preset +
   its tempo; your chords stay), **Use both** (the primary button; also Enter and double-clicking a row). Its
-  tempo becomes the song's; its scale becomes the song's mood **only when no other section has chords** (the
-  key is shared, and the other sections were written in it). Random acts on the edited section the same way. Taking
+  tempo becomes the song's; its scale becomes the song's mood **only when no chords outside the filled span
+  remain** (they were written in the current mood). Random acts on the whole song the same way. Taking
   chords returns the playhead to the start and, if playing, playback continues from there (the seek happens
   when the new clips are scheduled). Previews stop on close, on use, on Play and on opening a session.
 - **Every progression knows how it's meant to sound** (T18): a groove preset and a tempo (`groove`, `bpm` on
@@ -273,7 +284,7 @@ colors, fit dots and plain-language reasons, always relative to Home.
 - **Wording: users never see the word "clip".** In the UI (labels, tooltips, the how-to)
   it's always "chord"; an empty one is a "spot" ("Pick a chord", "blank spot", "empty
   spot"). "Clip" is only our internal name in code and in this file.
-- **+ Add chord** (tinted, labeled, in the transport row after Undo/Redo; also "Add a chord" on an
+- **+ Add chord** (tinted, labeled, first on the stage strip; also "Add a chord" on an
   empty track; `addNextEmptyClip`) adds an empty spot in the
   first gap on the track, never longer than a bar even if the gap is bigger. With no gap
   it goes at the end, taking up to half of (and shortening) the last chord. It ignores
@@ -426,10 +437,10 @@ one undo step.
   bar lines are always snap points. Grid Off draws beat lines dotted.
 - Time signature: presets 4/4, 3/4, 2/4, 5/4, 6/8, 7/8, 9/8, 12/8, or Custom (beats
   1–16 / note value 2, 4, 8, 16, chosen from menus so half-typed values never apply).
-  Changing it **rescales every section's clips with the bars** (`rescaleSong`): one chord per bar stays
-  one per bar. Part of undo.
-- Length is per section ("Length of Chorus" in the song popover once there are 2+ sections). A change trims/drops
-  clips past the new end (`fitToLength`). Part of undo.
+  Changing it **rescales the chords, groups and lane clips with the bars** (`rescaleSong`): one chord per bar
+  stays one per bar. Part of undo.
+- Length (the song's, "8 bars" on the Stage Strip): a change trims/drops chords, groups and lane clips past the new
+  end (`setSongBars`). Part of undo.
 
 ### Home (`home.ts`, `KeyPanel.tsx`, `HomeNotice.tsx`)
 
@@ -442,15 +453,14 @@ one undo step.
   open; picking a mood closes it.
 - **Changing home only re-labels** (colors, numerals, fit); chords never change. Part of
   undo.
-- The key is the song's: detection, the suggestion dot and the move below cover **every section's chords**
-  (`songClips` lays the sections end to end for detection).
+- The key is the song's: detection, the suggestion dot and the move below cover every chord on the timeline.
 - Right after, a notice (`HomeNotice`, a floating bar pinned bottom-center of the window in `.floating-notices`, `position: fixed`, so showing or dismissing it never moves the page; z-index 15; clicking it keeps the selection; an export's progress stacks above it) offers to move the chords, worded for what it does
   (`homeMove`): "Transpose chords to D major" (same mood), "Reshape chords for Dorian"
   (same key), "Move chords to D Dorian" (both). It uses `chordToKey`: chords all in the
   old key keep their scale degree (V stays V, Em in C major → E♭ in C minor; sizes,
-  edits, inversion kept); others move by the tonic distance. Every section moves (`mapSongChords`). One undo step. For
+  edits, inversion kept); others move by the tonic distance (`mapSongChords`). One undo step. For
   relative homes (same notes, e.g. C major ↔ A minor) it says the chords still fit
-  instead. The offer lasts while every section is untouched (same `sections` array); repeated home changes offer
+  instead. The offer lasts while the chords are untouched (same `clips` array); repeated home changes offer
   a move from the home the chords were written in. Not saved.
 - **Detect from your chords** (top of the Key menu; `keyCandidates`, `homeReason`): the best match
   ("Best match") plus up to two major/minor second opinions that fit nearly as well (within 5%; usually the
@@ -463,70 +473,62 @@ one undo step.
   (>5% more of the note-time in its scale), the Key trigger shows a dot. Equal fits (relative keys) never
   nag.
 
-### The song timeline (`SongPanel.tsx`, `useBlockDrag.ts`, arrangement edits in `song.ts`; T24)
+### The timeline: groups, zoom, Bass & Drums (`Timeline.tsx`, `ZoomNavigator.tsx`, `InstrumentTracks.tsx`; T36)
 
-- **The Song panel** (`Panel`, title "Song", `songOpen` per session, closed by default) sits between the toolbar
-  and the chord track. Its bar (works collapsed) holds the section chips and "+ Section" (`SectionBar`), then
-  **▶ Song** and the song's length ("2:08", bars in the tooltip). Its body is the **song timeline**: a bar ruler
-  (numbers at block starts, its own playhead, `--song-playhead`; click/drag to seek, snapped to bars, ⌘/Alt free)
-  over the lane of **blocks**: the sections in the order they play, back to back, as wide as they are long
-  (`blockSpans`), over at least 16 bars of width (`MIN_SONG_BARS`, so a short song isn't one giant block and
-  there's room to drop), at least 1.75rem per bar (it scrolls sideways when long). A block shows the section's name
-  in its color, its bars and its chord names. **Blocks of the edited section have a dashed outline** (linked repeats
-  at a glance); the sounding one is outlined while the song plays. On screen a block is "a part of the song";
-  "block" is internal. Empty: "Drag sections here, or [Add every section in order]".
-- **Linked repeats**: a block only points at a section (`Block = { id, section }`), so two Chorus blocks are the
-  same music. "Make a new section from this" on a block (`forkBlock`) copies the section and makes *that block*
-  play the copy (Ableton's "make unique"); the other repeats stay linked. On a chip it only adds the copy.
-- **Edits** (pure, tested, one undo step each, never switching the edited section): `insertBlocks`, `moveBlocks`
-  (the selection gathered into one run, at a **gap** 0…n counted before it's lifted out; same order = same song, no
-  step), `duplicateBlocks` (linked copies right after the last selected), `removeBlocks` (the sections stay),
-  `stepGap` (⌥←/→). Deleting a section removes its blocks.
-- **Dragging** (`useBlockDrag`, a small hook: the song has an order, no grid or lengths): drag a **chip** onto the
-  lane to add its section, or drag **blocks** to move them (Option/Ctrl copies them, linked). The target is the gap
-  nearest the pointer (`blockGap`: the first half of a block is before it), shown as an accent line; moved blocks
-  fade; the ghost says what will happen (`describeBlockDrop`: "Add Chorus after Verse", "Move Chorus before Verse",
-  "Move 2 parts after Intro", "Already here", "Release to cancel", "Open Song to arrange" when the panel is
-  collapsed). Esc cancels. A chip's own click is ignored only when it ends a drag.
-- **Selection** (`selection.ts` works on anything with `{ id, start }`): click a block to select it **and edit its
-  section** (Shift range, ⌘/Ctrl toggle); clicking the lane's background deselects. Block and chord selections are
-  exclusive: selecting one clears the other. Right-click (or ⋯ on a selected block) selects it *without* switching
-  section and opens `ChordMenu`: Edit this section · Duplicate (⌘D), Make a new section from this (one block) ·
-  Remove from song (⌫). With blocks selected the keys act on them (see Keyboard).
-- **Key detection hears the song**: `songClips` lays out the arranged sections in song order (repeats count again),
-  then the sections that aren't in it.
+- **One timeline for the whole song**, like an Ableton arrangement: ruler, then the **group rail** (only once a group
+  exists), the chord track, the Voicing lane (toggle, off by default) and the Bass & Drums lanes (toggle, off by
+  default). Everything sits on one canvas (`.daw-canvas`) inside a sideways-scrolling viewport (`.daw-viewport`), so
+  every lane shares one time axis and one playhead.
+- **Zoom** (`ZoomNavigator`, above the timeline): a mini-map of the song's groups and chords with the visible window
+  on it (drag its middle to pan, its edges to zoom; mouse and touch), plus **−**, **+**, **4b** (4 bars) and **Fit**
+  (the whole song). ⌘/Ctrl + wheel over the timeline zooms around the pointer. A session opens on 4 bars (up to 8 if
+  the song is that long). The canvas is at least 16 bars (`MIN_CANVAS_BARS` in `App.tsx`) and the song length + 4,
+  so there's always room to the right to build into; up to `MAX_SONG_BARS` (128). The view isn't saved or undone.
+- **Groups** (`createGroup`, `moveGroup`, `resizeGroup`, `duplicateGroup`, `ungroup`, `deleteGroupWithChords`,
+  `renameGroup`, `setGroupColor` in `song.ts`; pure, tested, one undo step each): colored headers on the rail and a
+  soft tint over their span (also as bands in the Voicing lane).
+  - **Making one**: select chords → the dock's batch bar **+ Create group** (named "Verse", its name field open
+    straight away; Enter keeps it), or drag across the timeline to highlight a **time range** (chords and/or empty
+    space) → right-click → **Create group from highlight…** (or **Create group here…** on plain empty space: the 4
+    bars from the clicked bar) → a picker of names (`GROUP_LABELS`: Intro, Verse, Pre-chorus, Chorus, Bridge,
+    Breakdown, Drop, Outro, each with its color; **Custom name…**). Names are made unique ("Verse 2"). Groups never
+    overlap; an overlapping span disables the row with the reason.
+  - **Header**: click selects it (the dock shows the group's actions; Delete removes it *with its chords*, ⌘D
+    duplicates it), drag moves it **with its chords** (Option/Ctrl copies, as with chords; refused if it would land
+    on another group or on chords outside it), its edges resize the frame only (chords stay), double-click loops it,
+    ⋯ / right-click: Loop this group, Fill with progression…, Rename, Color…, Duplicate, Ungroup (keeps the chords),
+    Delete group & chords.
+  - **Duplicate makes an independent copy** right after it (or the next free bar), never linked: editing a chord in
+    "Verse 2" leaves "Verse" alone. The song grows if the copy runs past the end.
+- **Time range**: dragging from empty track space draws a band that selects every chord it touches *and* stays as
+  a highlighted range (`.marquee.time-range`) until you click elsewhere; the dock then offers to group it.
+  **Shift+drag on the ruler** (or Loop this group) sets the loop bracket (`loopRange`, shown on the ruler and as a
+  removable "Loop bars X–Y ×" pill); Loop then plays only that.
+- **Bass & Drums lanes** (`InstrumentLanes`, `TrackHeaders`): each lane shows its clips (one over the whole song
+  until edited: see Core model), with a header on the left (name, mute, volume) lined up with every row. Clips
+  move, resize, duplicate (⌘D), delete and split; double-click empty lane space adds one; clicking one opens its
+  editor in the dock (Sound for bass, Pattern, Split, Delete). The span shared rules are `addSpanClip`,
+  `moveSpanClip`, `resizeSpanClip`, `splitSpanClip`, `duplicateSpanClip`. Changing the song's bass/drum preset
+  rewrites every lane clip to it (`applySongGroove`).
 
 ### Transport, playhead, metronome
 
-- **Opening a session is silent and never plays by itself**: the leaving workspace calls `silenceAll`
-  (`audio.ts`): stops the transport and previews (their pending chords too), fades the output out over 30 ms
-  and disposes the whole sound graph, which also kills the notes Tone already queued ahead (PolySynth keeps
-  them on timers that `releaseAll` doesn't cancel). A `generation` counter makes sounds still waiting for
-  `Tone.start()` bail. Stop/Pause keep normal release tails.
-- **One transport, two things it can play** (`playScope`, not saved): the transport's Play plays the **edited
-  section** (shows ⏸ only while the section plays); **▶ Song** (Song bar) plays the **arrangement** (disabled with no
-  blocks). Starting one stops the other (its position kept) and starts once the new one is scheduled
-  (`pendingStart`). **Space** pauses whatever plays, or resumes the one used last; **Stop** (Shift+Space, always
-  enabled) returns that one to its start. Loop and the metronome apply to both. Each has its own playhead (section
-  ticks, song ticks). Seeking a ruler (or clicking empty track space) while stopped makes that scope the one Space
-  plays; while the other one plays it only moves that playhead. A song that loses its last block falls back to the
-  section. Play works on an empty track (metronome only), like a DAW.
-- **The editor never jumps while the song plays**: the edited section stays, and the chord track (and notes lane)
-  shows its playhead and lit chord only while a block of the edited section is sounding (`playheadAt`; otherwise
-  `data-playhead-off` hides it). Editing the section while the song plays is heard live in every block of it.
-- Loop toggle (L) loops the whole track. Play once ends at the end of the last clip,
+- **Opening a session is silent and never plays by itself**: the leaving workspace calls `silenceAll` (`audio.ts`).
+- **One transport, one playhead**: Play/Pause in the top bar's transport capsule (and `Space`) plays the song;
+  Stop (`Shift+Space`), Loop (`L`) and Metronome (`M`) sit beside it. Play works on an empty track (metronome only).
+- Loop toggle (L) loops the whole song, or the loop bracket when one is set. Play once ends at the end of the last clip,
   or the track end when empty (`playbackEnd`), then the playhead returns to the start.
 - BPM changes and edits apply live while playing. Starting or seeking into the middle
-  of a clip sounds that chord for its remaining length (with the levels of the block under the playhead).
+  of a clip sounds that chord for its remaining length.
 - **How it's scheduled** (`schedule` in `audio.ts`, `segments.ts`): what plays is a list of **segments** (`{ start,
-  length, clips, groove }`): one for the section (`sectionSegments`), one per block for the song (`songSegments`).
-  `renderSegments` renders each with its own patterns, swing and parts (`renderTrack`, restarting per block), offset
-  by its start; parts that are off (or at volume 0) play nothing there. **One synth per sound in use** (chords and
-  bass, each through its own trim `Volume` for `trimDb`), and every note goes to its own section's synth, so
-  nothing is swapped or disposed mid-song (tails ring out, no stuck notes); unused sounds are disposed a few seconds
-  after nothing refers to them. At each block start a transport callback ramps (20 ms) the part volumes and the
-  chord brightness to that block's; parts off in a block are left alone so the notes before ring out. While
-  stopped or paused the levels are the edited section's (previews use them).
+  length, clips, groove, parts? }`), built by `songSegments(song, range?)`: **one chords segment** over the whole
+  span (so held chords are never cut at a lane clip's edge), **one per bass clip** (with the chords sounding above
+  it, so the bass follows them) and **one per drum clip**, each limited by `parts` to its own part. `renderSegments`
+  renders each with its own patterns and swing (`renderTrack`, restarting at each segment), offset by its start;
+  parts that are off (or at volume 0) play nothing. **One synth per sound in use** (chords and bass, each through
+  its own trim `Volume` for `trimDb`), so nothing is swapped or disposed mid-song (tails ring out, no stuck notes);
+  unused sounds are disposed a few seconds after nothing refers to them. Part levels and chord brightness are the
+  song's `groove`.
 - Playhead: triangle in the ruler band plus a line through the track, always visible.
   Click/drag anywhere on the ruler to move it (only the triangle shows a pointer
   cursor). Clicking empty track space moves it there; clicking a clip doesn't move it. Snaps to the grid (free with grid Off or ⌘/Alt). ← / → move it one
@@ -562,22 +564,19 @@ one undo step.
   shows the matching preset, or "Custom" once a part is changed (`matchingGroove`); no
   two presets may be identical. **Default: Pop** (all parts on); "Just chords" (held
   chords only) stays first in the list.
-- **Random** (`pickRandom`): one connected group at the right of the transport row, "🎲 Random:
-  Chords | Instruments | Both". Chords takes a random progression's chords (like Use chords);
+- **Random** (`pickRandom`, `RandomMenu.tsx`): the stage strip's "🎲 Random ▾" menu: Chords · Instruments · Both. Chords takes a random progression's chords (like Use chords);
   Both takes its chords, instruments and tempo (exactly like Use both); neither repeats the
   progression used last. Instruments picks a random preset (not Just chords or the 3/4 waltz)
   and keeps the tempo. The key and time signature are never randomized. Under 400px wide the
   word "Random" hides (the dice stays).
-- **Instruments belong to a section**: the panel edits the section being edited (its hint names it, "for Chorus",
-  once there are 2+ sections); a new section starts with the instruments of the one you were on.
-- **The Instruments section** (`InstrumentsPanel.tsx`, built on `Panel.tsx`, **under Voicing**; open
-  state saved per session as `instrumentsOpen`, closed by default). Its bar holds a native preset
-  `<select>` grouped by genre (`<optgroup>`; "Just chords" first) that works while collapsed and reads
-  "Custom" when a part was changed; picking a preset never changes the tempo. Opened: three strips side
-  by side (Chords, Bass, Drums: on/off, volume, Sound and Pattern with their descriptions, Chords'
-  brightness; stacked on phones), then Swing. `Panel` takes an `actions` prop for controls in its bar
-  that sit outside the collapse button. Selects ignore Space (they're native: Space opens them);
-  sliders still let Space play/pause.
+- **Instruments are the song's** (T36): one `groove` for the whole song; bass and drums can vary along the song
+  through their lane clips (see The timeline). The chord sound can't vary along the song.
+- **The Instruments tab** of the bottom dock (`InstrumentsBody` in `InstrumentsPanel.tsx`): three strips side by side
+  (Chords, Bass, Drums: on/off, volume, Sound and Pattern with their descriptions, Chords' brightness; stacked on
+  phones), then Swing. The dock's tab bar always holds a native preset `<select>` (`PresetSelect`, grouped by genre
+  with `<optgroup>`; "Just chords" first; "Custom" when a part was changed), so presets swap in one click from any
+  tab; picking one never changes the tempo. Selects ignore Space (they're native: Space opens them); sliders still
+  let Space play/pause.
 - **Patterns are pure** (`renderTrack`): chord patterns (19: whole chord, once per
   bar, every beat, pulsing 8ths, driving 16ths, pop 3-3-2, ballad, strum, broken chord,
   arpeggios up/down/up-down/16ths, offbeat stabs, backbeat stabs, jazz comping, bossa,
@@ -623,16 +622,13 @@ one undo step.
 ### Undo/redo (`src/history.ts`)
 
 Buttons plus ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y). The undoable document is the **Song** (`src/song.ts`): key, scale,
-time signature, BPM, and every section (clips, bars, groove) plus adding, renaming, copying and deleting sections.
-**One history for the whole song.** A step that changes another section opens that section first
-(`changedSection`: the edited one stays when it changed or only shared settings did; undoing "+ Section" goes to
-the section before it; a section that comes back opens), so undo never changes something off screen. The
-`previous` / `next` values from `useHistory` say where undo/redo would go. Which section is edited is not history.
-Discrete edits use `commit` (one step each); continuous drags (resizing a chord, the groove
+time signature, BPM, length, instruments, chords, groups and the Bass & Drums lane clips. **One history for the
+whole song.** Discrete edits use `commit` (one step each); continuous drags (resizing a chord, the groove
 sliders) use `beginGesture`/`updateGesture` (one step per drag). No-op edits add no step
 (`withMusic` returns the same track when the groove or tempo didn't really change, comparing
 grooves field by field with `sameGroove`). Max 500 steps (saved with the session). Grid, loop,
-metronome (on/off and volume), selection, panels and playhead are not part of history.
+metronome (on/off and volume), selection, the zoom/view, the loop bracket, toggles and playhead are not part of
+history.
 
 ### Keyboard (`src/shortcuts.ts`)
 
@@ -641,7 +637,7 @@ browser.
 
 | Keys | Action |
 |---|---|
-| Space · Shift+Space | Play/pause (what played last: the section or the song) · stop |
+| Space · Shift+Space | Play/pause · stop (back to the start, or the loop bracket's start) |
 | L · M | Loop · metronome on/off |
 | ← / → | Previous/next clip (with a selection), else move playhead one grid step |
 | ↑ / ↓ | Selected chords (or all) one inversion higher/lower |
@@ -654,35 +650,36 @@ browser.
 | Shift+F10 (or the Menu key) | The chord menu for the focused chord or part |
 | ⌘Z · ⇧⌘Z / Ctrl+Y | Undo · redo |
 
-With **blocks of the song selected** instead of chords: ← / → previous/next block (selected and edited, like a
-click), ⌘D / Ctrl+D linked copies right after them, Delete/Backspace out of the song, ⌥← / ⌥→ (Ctrl on
-Windows/Linux) one place earlier/later, ⌘A every block, Esc deselect. ↑/↓ still act on the chords.
+With a **group header** selected instead of chords: ⌘D / Ctrl+D duplicates the group (an independent copy) and
+Delete/Backspace removes it **with its chords** (undoable). With a **Bass or Drums clip** selected, they duplicate
+and delete that clip.
 
-**Keyboard and screen readers** (T31): the chord track and the song lane are each **one Tab stop** (a roving
-tabindex: `role="listbox"`, each chord/block a `role="option"` with `aria-selected`; the stop is the inspected
-chord, else the first selected, else the first; for the song, the first selected block, else the first of the
-edited section). With focus on a chord or block, ←/→ step from *it* and focus follows the selection
-(`focusedItem` / `focusItem` in `App`); Enter does what a click does (Shift/⌘ too). Names are read in plain words
-(`clipSpokenName`, `blockSpokenName` in `dropLabel.ts`): "Cm7, bar 1, in key", "Eb, bar 2, beat 3, borrowed from
-C minor", "Empty spot, bar 3", "Chorus, bars 5 to 8". The × and ⋯ inside them are `tabIndex=-1` (Delete and the
+**Keyboard and screen readers** (T31): the chord track is **one Tab stop** (a roving tabindex: `role="listbox"`,
+each chord a `role="option"` with `aria-selected`; the stop is the inspected chord, else the first selected, else
+the first). With focus on a chord, ←/→ step from *it* and focus follows the selection (`focusedItem` / `focusItem`
+in `App`); Enter does what a click does (Shift/⌘ too). Names are read in plain words (`clipSpokenName` in
+`dropLabel.ts`): "Cm7, bar 1, in key", "Eb, bar 2, beat 3, borrowed from C minor", "Empty spot, bar 3". Group
+headers and Bass/Drums clips aren't reachable by keyboard yet (pointer only; a gap T36 left). The × and ⋯ inside chords are `tabIndex=-1` (Delete and the
 menu do the same). A polite live region (`role="status"`, `.visually-hidden`, `announce` in `App`) says what just
-happened: drops (`doneLabel` of the drag label: "Moved C after Am", "Added Chorus after Verse"), duplicate, nudge,
-delete, clear, inversion/octave ("Cm: higher inversion"), undo/redo. The focus ring on chords and blocks has no
+happened: drops (`doneLabel` of the drag label: "Moved C after Am"), duplicate, nudge, delete, clear,
+inversion/octave ("Cm: higher inversion"), groups made or copied, undo/redo. The focus ring on chords has no
 offset (they sit 2px apart in a track that clips).
 
-The (i) tooltip next to the logo (`HelpTip.tsx`: how it works + every shortcut, shown on hover/focus) lists these; keep it in sync.
+The **?** button at the top bar's right end (`HelpTip.tsx`: how it works + every shortcut, a scrollable modal, Esc
+closes) lists these; keep it in sync.
 
 ### Sessions (`src/session.ts`, `SessionBrowser.tsx`, `src/backup.ts`)
 
-- A session is the whole workspace: the Song with its undo history (sections, groove and BPM included),
-  the section being edited (`section`), grid, loop, metronome, notes lane, the selection, the inspected clip,
-  the details panel (open/collapsed, tab) (`SESSION_KEYS`), so it reopens exactly as it was left.
+- A session is the whole workspace: the Song with its undo history (groove and BPM included), grid, loop,
+  metronome, the Voicing (`moreOpen`) and Bass & Drums (`tracksOpen`) toggles, the selection, the inspected clip and
+  the dock's tab (`SESSION_KEYS`; retired keys such as `section`, `songOpen`, `viewMode`, `instrumentsOpen` stay listed
+  so copying and deleting old sessions cleans them up), so it reopens as it was left (the zoom starts fresh).
 - You're always in one session and **every change is saved to it as you go**, like a DAW project that
   never loses work. **Every session is a real, listed one**: there's no "Unsaved session" any more. On load,
   `prepareSessions` upgrades old data: work in the old scratch (unprefixed keys) becomes a listed "Untitled
   session" (copied, checked, then the scratch keys are removed), old list entries get their new fields
   (`migrateMeta`), and with nothing to open a new empty session is made. Idempotent (StrictMode runs it twice).
-- The song bar's trigger reads like the document's name and opens the **sessions window**
+- The top bar's session name reads like the document's name and opens the **sessions window**
   (`SessionBrowser.tsx`, a modal (`Modal.tsx`), portalled to `body`; full screen on phones, the views as chips): views on
   the left (**All sessions**, **★ Favorites**, **Folders**, one level, + to add), search, **+ New session**
   (made in the folder being viewed) and a sort select (Last edited · Name · Date created, saved globally as
@@ -694,15 +691,14 @@ The (i) tooltip next to the logo (`HelpTip.tsx`: how it works + every shortcut, 
   opens, F2 renames, Esc closes (or closes a menu/confirm first); Tab stays inside; the app's shortcuts are
   off while it's open (focus that falls out of it is taken back). Folder ⋯: Rename, Delete (its sessions are
   kept, back to no folder).
-- **Hear a session** (the row's ▶, ■ while it plays): a song with blocks plays the **whole song once**, start to
-  finish, then ■ turns back into ▶ (`sessionMusic` returns `segments`; `previewSession` with `passes: 1`). Its row
-  says so with a **"Song · 2:08" tag** (`formatDuration`) before its parts, "Intro · Verse · Chorus", one per
-  block, each lit as it starts; ▶'s tooltip reads "Hear the whole song (2:08)". Otherwise it plays the section
-  being edited (or the first with chords), lists its chords and **loops until stopped** ("Hear its chords on a
-  loop"; handy for singing over). Either way there's no metronome, and it plays exactly as its own Play would: its tempo, time signature, patterns, swing, chord/bass sounds, brightness, mix and parts
+- **Hear a session** (the row's ▶, ■ while it plays): a song **with groups** plays the **whole song once**, start
+  to finish, then ■ turns back into ▶ (`sessionMusic` returns `segments` and `isSong`; `previewSession` with
+  `passes: 1`). Its row says so with a **"Song · 2:08" tag** (`formatDuration`) before its groups, "Intro · Verse ·
+  Chorus", each lit as it starts; ▶'s tooltip reads "Hear the whole song (2:08)". A song without groups lists its
+  chords and **loops until stopped** ("Hear its chords on a loop"; handy for singing over). Either way there's no metronome, and it plays exactly as its own Play would: its tempo, time signature, patterns, swing, chord/bass sounds, brightness, mix and parts
   on/off (`sessionMusic` reads them from the stored track, migrated like the workspace's; `previewSession` in `audio.ts` renders it with
-  `renderSegments` on a **separate sound graph**, with a synth per sound in use and the part levels and brightness
-  ramped at each block's start (`setPartLevels`), as the main graph does, so the open session's sounds
+  `renderSegments` on a **separate sound graph**, with a synth per sound in use and its own part levels
+  (`setPartLevels`), as the main graph does, so the open session's sounds
   are untouched; each pass is scheduled on the audio clock when the one before starts, so loops are seamless;
   the graph is thrown away when it stops). While
   it plays, the sounding chord in the row's chord list lights up (`chordTimes`). It pauses the song if it's playing,
@@ -728,19 +724,22 @@ The (i) tooltip next to the logo (`HelpTip.tsx`: how it works + every shortcut, 
 Everything is saved to localStorage under `chords:v1:*` (per session, see above; a backup file is a copy of all of it): the
 Song **with its full undo/redo history** (debounced, and flushed on page hide, on
 unmount and on demand; the groove and BPM are inside it), grid, loop, notes-lane toggle,
-metronome on/off and volume, the selection, the section being edited and panels. Loaded data is validated (`isSong`, type checks; note
+metronome on/off and volume, the selection and the toggles. Loaded data is validated (`isSong`, type checks; note
 names via `isNoteName`, since Tonal returns NaN, not undefined, for nonsense);
 invalid or corrupt data falls back to defaults. A failed save never breaks the app, but it's **shown**: `save` /
 `saveRaw` / `copyKeys` record a `SaveStatus` (`'full'` on `QuotaExceededError`, else `'blocked'`), and `SaveWarning`
 (in `.floating-notices`) says so with **Back up all sessions** until a save works again (T30). On
 shape changes, **migrate old data on load** so saved work survives: the song lives under the same `track` key
-(`songHistory` in `session.ts`); a stored Track (every session from before songs) becomes a song with one unnamed
-section with the fixed id `main` (`migrateSong`, step by step across the whole undo history), after `migrateTrack`
-turns old `symbol: "Dm7"` clips into chords. **The history is saved packed** (`packSongHistory` /
-`unpackSongHistory`, via `Persist.encode` / `decode` in `history.ts`): each section version is stored once in a
-`pool` and steps point at it, since an edit changes one section and keeps the others. Unpacking restores the
-shared objects. Without it a 4-section song's 500 steps would be ~2.9 MB of the browser's ~5 MB; packed it's
-about one section per step (~0.7 MB). Old unpacked histories pass through `decode` untouched. The groove and
+(`songHistory` in `session.ts`); `migrateSong` runs step by step across the whole undo history: a stored Track
+(every session from before songs) becomes a song with no groups, after `migrateTrack` turns old `symbol: "Dm7"`
+clips into chords; a T23–T35 song with sections becomes groups on one timeline (see Core model). **The history is
+saved packed** (`packSongHistory` / `unpackSongHistory`, via `Persist.encode` / `decode` in `history.ts`; T37):
+`{ v: 2, items, past, present, future }`, where every distinct chord clip, group, lane clip and groove is stored
+once in `items` (matched by object, then by value, so an edit that rebuilt an equal object still shares it) and each
+step lists indices into it. Unpacking hands every step the same objects again. Measured: a 32-bar song with 8
+groups and 500 one-chord edits is 2.16M characters as plain copies (of the browser's ~5M, shared by every session),
+152k packed. An index pointing at nothing makes the save invalid (defaults) rather than a song with chords missing.
+Also read: plain histories (T36 briefly saved those) and T23–T35's, which pooled whole sections (`pool`). The groove and
 BPM used to be stored beside the track (`groove2`, `bpm`); history entries without them get
 that session's old values (`legacyMusic` in `session.ts`, passed into the pure `migrateTrack`;
 defaults if none), so undo never changes how old work sounds. Those keys are no longer
@@ -760,12 +759,14 @@ as intended). Playhead and play state are not saved.
 - **A link holds the song itself**, in its hash: `https://chordsarefun.com/#song=<payload>`, the payload being
   `{ v, name, song }` as JSON, deflated (`CompressionStream('deflate-raw')`) and base64url. No server: the hash
   is never sent with a request, so a link is private to whoever has it, and link previews (Messages, Discord)
-  fetch the bare page, so the usual `og.png` card shows. What's in it: the song (key, tempo, time signature, every
-  section's chords, length and instruments, the arrangement) and the session's name; not the undo history or view
-  settings. **Ids are left out** (`toShared`: sections by index; fresh UUIDs on opening): they were most of the
-  size. Measured: one 4-chord progression ≈ 400 characters, 4 sections / 28 chords / 8 blocks ≈ 800 (with
-  UUIDs it was ≈ 2,100; Discord won't send a message over 2,000). Tests keep both under 600 / 1,200.
-- **Share** (the song bar's right end, after Export; icon only on phones; disabled with no chords) opens a panel:
+  fetch the bare page, so the usual `og.png` card shows. What's in it: the song (key, tempo, time signature,
+  length, instruments, every chord, the groups and the Bass & Drums lane clips) and the session's name; not the
+  undo history or view settings. **Ids are left out** (`toShared`; fresh UUIDs on opening): they were most of the
+  size. **`SHARE_VERSION` is 2** since T36 (the flat timeline); v1 links (sections + arrangement) still open,
+  migrated like stored songs (`migrateSong`), and `share.test.ts` keeps a frozen v1 link decoding. Since repeats
+  are copies now, a song's link grows with every repeated chord. Tests keep a 4-group song under 1,200
+  characters and one progression under 600 (Discord won't send a message over 2,000).
+- **Share** (the top bar's right end, after Export; icon only on phones; disabled with no chords) opens a panel:
   what's in the link, the link (read-only, selects on focus), **Copy link** ("Copied ✓" for 2 s; if the clipboard
   refuses, the link is selected and it says "Press ⌘C to copy it"), **Share…** where the browser has a share
   sheet (`navigator.share`, phones), "Nothing is uploaded", and a note when a link is over 2,000 characters. The
@@ -779,11 +780,11 @@ as intended). Playhead and play state are not saved.
   renders nothing, so the last session never flashes. Opening the same link twice makes two copies.
 - **A link is someone else's data**, so it's checked harder than stored songs (`isSafeSong`; `isSong` itself
   stays as it is so saved work is never rejected): lengths from the length picker, clips in order, inside their
-  section and not overlapping (fractional ticks from meter changes allowed), real intervals, `|inversion| ≤ 64`,
-  a tonic that's a note, ≤ 100 sections and 1,000 blocks; payloads over 32k characters are refused and inflating
+  song and not overlapping (fractional ticks from meter changes allowed), real intervals, `|inversion| ≤ 64`,
+  a tonic that's a note, ≤ 2,048 chords and 200 groups (v1: ≤ 100 sections and 1,000 blocks); payloads over 32k characters are refused and inflating
   stops at 1 MB (a tiny link could unpack to gigabytes). Clips are sorted by start before checking.
 - **What it says** (`ShareNotice`, in the floating notices): "Opened “Summer demo” from a link. It's one of your
-  sessions now…" with **▶ Play** (the song if arranged, else the section) and Got it; it also leaves at the first
+  sessions now…" with **▶ Play** and Got it; it also leaves at the first
   edit (the song compared with the one it opened with). A bad or cut-off link: "This link doesn't open a song…";
   a link from a newer version: "…shared from a newer version… Reload to update, and it opens" (that link stays in
   the URL so the reload opens it; Got it clears it); no `DecompressionStream` (Safari < 16.4): "This browser can't
@@ -791,25 +792,24 @@ as intended). Playhead and play state are not saved.
 
 ### Export (`ExportMenu.tsx`, `midi.ts`, `bounce.ts`, `wav.ts`, `renderAudio` in `audio.ts`; T25–T26)
 
-- **⤓ Export** (the song bar's right end) is one menu for **Audio (WAV) | MIDI** (a toggle at the top, remembered
-  globally as `exportFormat`, default Audio). **Once the song has blocks** a second toggle picks **Whole song |
-  This section**. Then the same rows for both formats: **All parts that are on** (WAV: mixed into one file; MIDI:
+- **⤓ Export** (top bar, right) is one menu for **Audio (WAV) | MIDI** (a toggle at the top, remembered
+  globally as `exportFormat`, default Audio). **While a group is selected or a loop bracket is set** a second toggle
+  picks **Whole song | Verse** (the selected group's name) or **Whole song | Loop range**. Then the same rows for both formats: **All parts that are on** (WAV: mixed into one file; MIDI:
   one file, a track each, which Ableton splits into tracks) and **Chords / Bass / Drums only** (WAV: a stem, at
   its level in the mix; MIDI: that part's track). A part that's off (or at volume 0) everywhere in the scope is
-  disabled, its tooltip saying so. "On" means on in any block; a part that's off in a block is silent there.
+  disabled, its tooltip saying so.
 - **Exactly what you hear**: both render segments (`renderSegments`, as playback): patterns, swing, voicings,
-  each block's own instruments. Whole song = `songSegments`; This section = `sectionSegments` of the edited one.
+  the Bass & Drums lane clips. Whole song = `songSegments(song)`; a group or loop range = `songSegments(song, range)`.
 - **File names** come from the session (`exportFileName` in `names.ts`): `My song.wav`, `My song - Chorus.wav`
-  (one section, once there are 2+ sections), `My song - Bass.mid` (one part); characters a file name can't hold
+  (one group), `My song - Loop range.wav`, `My song - Bass.mid` (one part); characters a file name can't hold
   are dropped. Both formats share the rule.
-- **MIDI** (`songMidi`): tempo and time signature; drums on channel 10 with General MIDI notes; for the whole song
-  the blocks' notes at their song times as one arrangement, plus a MIDI **marker** at each block start named after
-  its section (a DAW shows them as locators). `trackMidi` (one progression) is `songMidi` of one segment.
+- **MIDI** (`songMidi`): tempo and time signature; drums on channel 10 with General MIDI notes; the whole song is one
+  arrangement plus a MIDI **marker** at each group's start named after it (a DAW shows them as locators; none for
+  a group or range export). `trackMidi` (one progression) is `songMidi` of one segment.
 - **Audio** is a "bounce" rendered in the browser, faster than real time, without touching what's playing (the
   song keeps playing). `bouncePlan` (pure, tested) turns segments into notes, drum hits and level moves in
   seconds, plus `BOUNCE_TAIL` (2 s) so the last chord rings out; `renderAudio` plays it on a graph of its own
-  (`makeGraph`, a synth per sound via `ownSynths`, shared with `previewSession`, the kit, `setPartLevels` at each
-  block start) in an offline audio context at 44.1 kHz stereo; the limiter stays (its worklet module is loaded on
+  (`makeGraph`, a synth per sound via `ownSynths`, shared with `previewSession`, the kit, `setPartLevels`) in an offline audio context at 44.1 kHz stereo; the limiter stays (its worklet module is loaded on
   the offline context before building); no metronome. `renderedWav` skips the limiter's 5 ms delay at the start
   (`Rendered.offset`), cuts the silent end (never before the last bar, so the file starts on bar 1 and covers every
   bar) and `encodeWav` writes 24-bit PCM. No MP3 (not worth a library). The `e2e` export case checks the WAV peaks
@@ -831,47 +831,26 @@ as intended). Playhead and play state are not saved.
 
 ## Visual design
 
-- Dark UI. The rule is **the song on top, then the chords, then one chord**. Top to bottom:
-  - **Song bar** (`header.song-bar`): the piano icon + "create a chord progression", the (i)
-    help tooltip headed "chords are fun", the sessions trigger (opens the sessions window; reads like the document's
-    name); right: the **song button** "C minor · 127 BPM · 4/4 ▾" (`SongMenu.tsx`: its popover holds
-    the Key on the left and tempo, time signature, length, grid and the metronome on the right; it
-    scrolls inside itself on short windows), a compact "⤓ Export" (audio or MIDI) and **Share** (a link to the
-    song, T32). On narrow windows the right group wraps under.
-  - **Main toolbar** (dashed line above, solid below), like Ableton's transport bar: Play
-    (accent tint), Stop, Loop · Undo, Redo (ghost) · **+ Add chord** (tinted) on the left;
-    Browse progressions and the Random group (Chords | Instruments | Both) on the right (fixed-width trigger).
-  - **Song panel** (`SongPanel.tsx`, `.song-arranger`; see The song timeline), whose bar holds the
-    **sections bar** (`SectionBar.tsx`, `.sections-bar`): one chip per section (its kind's color from
-    `SECTION_LABELS`, gray for unnamed/other; the edited one lit, color only so nothing shifts; "Progression" for a
-    lone unnamed one), then **+ Section ▾** (the labels with what each is for and the name it'll get, "Verse 2";
-    Other… adds "Section" and starts renaming it). Clicking a chip edits that section (selection and chord details
-    start fresh; playback keeps going with it). A chip's ▾ or right-click opens `ChordMenu`: Rename (inline),
-    **Duplicate** (T35, was "Make a new section from this": an independent numbered copy right after it, opened),
-    **Color…** (`ColorMenu.tsx`: 12 swatches, the section kinds' colors among them, plus "Custom…", the browser's
-    color picker, whose drag is one undo step via a gesture), Delete section (undoable; never the last one; its
-    blocks go too). The chips scroll sideways when they don't fit, keeping the edited one in view (only the row
-    scrolls, never the page). Chips drag onto the song timeline, or **along the chips row to reorder them**
-    (T35, `moveSection`, `useBlockDrag`'s `chipGap`: an accent line inside the chip marks the spot, the label says
-    "Move Chorus before Verse"; one undo step; the arrangement doesn't change).
-  - **Section colors** (T35, `color.ts`): a section stores its color (`Section.color`, "#rrggbb", validated strictly
-    since it goes into CSS and links carry it). A new section (+ Section, Duplicate, a block's "Make a new section
-    from this") gets `distinctColor`: its kind's color (Chorus pink) if nothing near it is taken, else the swatch or
-    in-between hue farthest from every other section's color in OKLab, so a dozen or so all look different.
-    Sections from before T35 have none and use their kind's color, or gray (`sectionColor`). Renaming keeps the
-    color.
-  - **The timeline** (no panel around it) runs the full width; the notes lane lines up with it.
-  - Three panels under the track (`Panel.tsx`), Voicing, Instruments and the chord details:
-    - **Voicing** (collapsible, closed by default, saved per session as `moreOpen`): the **header bar** holds
-      Smooth voicing, usable while collapsed; the title button fills the bar up to it. Expanded: a one-line legend (what the lines
-      mean, "click a chord's notes to select it"), then the notes lane, lined up with the track above (the
-      lane runs to the panel's left edge, like the track; `--side` is the right column).
-    - **Instruments** (collapsible, closed by default, `instrumentsOpen`; see Instruments above), directly
-      under Voicing.
-    - **Chord details** (`section.details-panel`, no title bar), under Instruments: not collapsible and
-      always there (see Chord inspector); it shows an empty state when no single chord is inspected.
-  The playhead CSS variable lives on the `.panels` wrapper (`data-playhead-scope`), so the
-  timeline and the notes lane share one playhead.
+- Dark studio UI in **three zones**, top to bottom, that fit a laptop screen without stacked accordions (T36
+  replaced the song bar + toolbar + three panels):
+  1. **Top bar** (`header.top-bar`): left, the piano icon and the session's name (opens the sessions window);
+     center, the **transport capsule** (`.transport-lcd`: Play, Stop, Loop, Metronome | the song button "C minor ·
+     124 BPM · 4/4 ▾", `SongMenu.tsx`, whose popover holds the key, tempo, time signature and metronome volume);
+     right, Undo, Redo, ⤓ Export, Share and **?** (`HelpTip.tsx`).
+  2. **The stage** (`section.stage`):
+     - **Stage strip** (`.stage-strip`): + Add chord, Progressions, Random ▾ (`RandomMenu.tsx`: Chords · Instruments ·
+       Both), the song's length and the grid; on the right the **Voicing** toggle, Smooth voicing and the **Bass &
+       Drums** toggle.
+     - **Zoom navigator** (`ZoomNavigator.tsx`), then the **timeline** (`.daw-shell`: `TrackHeaders` on the left when
+       Bass & Drums is open, then `.daw-viewport` › `.daw-canvas`): ruler, group rail, chords, the Voicing lane
+       (`NotesLane`, fused under the chords, with group bands) and the Bass & Drums lanes. See The timeline.
+  3. **Bottom dock** (`BottomDock.tsx`, `.bottom-dock`, one fixed height so nothing jumps): one tab bar (Ideas for
+     this spot · Variations · Notes & Shape | the spot's context | Instruments + the preset `<select>`), and a body
+     that is one of: the chord inspector (one chord or spot), the **batch bar** (2+ chords: inversion, octave,
+     smooth, double/half length, duplicate, + Create group, clear, delete), the **group bar** (a group header
+     selected), the **time-range bar** (a highlighted range: create a group from it), a Bass/Drums **clip editor**,
+     **quick starters** (an empty track: a few curated progressions to hear and load), the Instruments mixer, or
+     the empty-state hint.
 - **Type scale**: every font size is one of six CSS variables in `:root` (`--fs-micro` 0.6rem
   only for labels drawn inside graphics: keys, lane, tags on chords; then `--fs-xs` 0.75,
   `--fs-sm` 0.85, `--fs-md` 1, `--fs-lg` 1.25 (chord names on the track), `--fs-xl` 1.6). Don't
@@ -895,25 +874,14 @@ as intended). Playhead and play state are not saved.
   container queries.
 - On/off settings (Loop, Metronome, the Instruments parts) are toggle buttons that light up,
   not checkboxes. Avoid explanatory text that isn't needed; prefer showing state.
-- **Phones (≤ 600px)**, one media block at the end of `index.css`: the song bar is two
-  rows that never re-wrap, whatever the key or session is called: the logo icon (its title is
-  visually hidden) and the session (takes the room left); then the song button (takes the room
-  left), Export and the Share icon. To get there `.song-settings` becomes `display: contents`, its items are placed
-  with `order`, and an empty `::after` flex item between the rows forces the break. Long names
-  shorten with an ellipsis rather than move anything; the song popover is a one-column sheet.
-  The transport row wraps when it doesn't fit (Add chord drops to its own line at 320px). The
-  toolbar wraps (Browse progressions and the Random group each get a full-width row), the Voicing bar stays one
-  line, every dropdown (and the help
-  popover) opens as a sheet spanning its bar instead of hanging off its trigger, the
-  Instruments strips stack (one column, the preset picker stays in the bar), the chord details header puts
-  "Type a chord" on its own row, and the tabs scroll sideways instead of wrapping (the
-  spot's context is hidden). No horizontal page scroll down to 320px, also with an arranged song open (the Song bar's
-  chips and the song timeline scroll sideways inside themselves; the Export menu stays on screen; `e2e` checks it). Touch drags are untested
-  on a real device.
-- **Narrow windows and tablets (≤ 1000px)**: the main toolbar wraps, Browse progressions and
-  Random sharing a full-width row under the transport (its two halves need ~985px side by
-  side; it was 800px until T23's wrap found it overflowing at 900). Otherwise tablets use the desktop layout. `e2e` checks ten widths from 320 to 1280px
-  for sideways overflow and an off-screen progression browser, and the phone header's rows.
+- **Phones (≤ 600px)**, one media block at the end of `index.css`: the top bar is two rows (logo, session name,
+  Export, the Share icon and ?; then the transport capsule with the song button). The stage strip wraps onto three
+  rows, the timeline scrolls sideways inside itself, the dock's tabs scroll sideways, dropdowns open as sheets and
+  the Instruments strips stack. No horizontal page scroll down to 320px, also with groups, Voicing and Bass & Drums
+  open (`e2e` checks ten widths, the Export menu and Share panel staying on screen, and the header's rows). Known
+  rough edges (T36 QA, ticketed): the track headers take a third of a phone's width ("Ch…", "Dru…") and chord names
+  truncate at Fit. Touch drags are untested on a real device.
+- **Narrow windows and tablets (≤ 1000px)** use the desktop layout; the top bar's halves wrap where needed.
 
 ## Site basics (T30)
 
@@ -1054,39 +1022,36 @@ These were discussed and chosen deliberately; don't "fix" them without asking.
   "I – V – vi – IV" choose by "Uplifting and familiar"; the numerals stay visible for those
   who can.
 
-- **Songs are sections sharing one key, tempo and meter** (owner, T23–T25): you write a chorus and try verses
-  against it, so the parts must agree on key and tempo; chords, length and instruments differ per section.
-  **Repeats are linked** (two Chorus blocks are one Chorus; "Make a new section from this" forks an independent
-  copy). **The song area is on top** (song, then chords, then one chord).
-- **The song timeline isn't the chord timeline** (T24): chords live on a fixed length with gaps, resizing and a
-  grid; the song is an ordered list of back-to-back blocks with none of those, so it has its own small drag hook
-  (`useBlockDrag`) and shares only selection, the menu, panel and ruler styling.
+- **A song is one timeline with groups on top** (T36, reversing T23–T25's sections + arrangement; the owner tried
+  it and kept it): one place to see and edit the whole song, like an Ableton arrangement, instead of switching
+  between a section editor and a song lane. Key, tempo and meter stay song-wide. What it gave up, knowingly or not
+  (decide before building on it): **repeats aren't linked** (a duplicated Chorus is a copy; editing one chorus
+  doesn't change the others), **the chord sound is one for the whole song** (only bass and drums vary, via lane
+  clips), and the song is no longer a fixed length (it grows when a group needs room).
+- **Groups are decoupled from chords**: a group is a labeled span, and its chords are whatever sits inside it. Moving
+  or copying a group takes its chords along; resizing it moves only the frame; ungrouping keeps the chords. One
+  rule (folders over the arrangement) rather than chords belonging to sections.
 - **Song MIDI is one arrangement with markers, not one file per section** (T25): Ableton imports it as the whole
-  song on its timeline, with a locator at every part; "This section" stays for taking just one part.
+  song on its timeline, with a locator at every group; a selected group or the loop range exports just that part.
 - **One Export menu, audio and MIDI with the same choices** (T26): the format is a toggle, not a second menu,
-  so "whole song / this section" and "mix / one part" mean the same in both. Files are named after the session.
+  so "whole song / this part" and "mix / one part" mean the same in both. Files are named after the session.
 - **Sharing is a link that holds the song, in the hash** (T32): no server or accounts to run, nothing uploaded, and
-  the link is private to whoever has it. The cost: links are long-ish (≈ 800 characters for a 4-section song) and
+  the link is private to whoever has it. The cost: links are long-ish (under 1,200 characters for a 4-group song) and
   a shared song is a copy, not a live document. Ids are left out of it (size), but the song's own field names are
   kept rather than a compact custom codec (≈ 35% shorter, but one more format to keep reading forever).
 - **Share is its own button with a panel, not a row in Export** (owner's call, T32): Export is about files (its
-  Audio/MIDI and Whole song/This section toggles mean nothing for a link), and the panel has room to say what's
+  Audio/MIDI and Whole song/this part toggles mean nothing for a link), and the panel has room to say what's
   shared and to fall back when the clipboard is blocked.
 - **Audio is rendered in the browser, as 24-bit WAV only** (T26): no server and no library; every DAW imports
   it. The render drives Tone's offline clock in slices instead of `Tone.Offline` (see Export) for speed,
   progress and Cancel.
-- **`Track` stays as "one section seen with the song's settings"** (lenses) rather than every function learning
-  about songs: the chord editing rules didn't change at all.
-- **One undo history for the song**, and undo opens the section it changes, rather than a history per section
-  (which would make undoing a key change ambiguous).
-- **One scheduler for a section and the song** (T24, instead of a separate `scheduleSong`): a section is a song of
-  one block, so the two can't drift apart.
-- **A synth per sound, not a synth swap at each block start** (T24): swapping disposes the old synth, which cuts its
-  tails and races the notes Tone already queued ahead; keeping one per sound in use avoids both.
-- **"Make a new section from this" on a block makes that block unique** (T24): the natural reading on a timeline
-  (Ableton's "make unique"); the other repeats stay linked to the original.
-- **Right-click on a block doesn't switch section; a click does**, so the menu's "Edit this section" means something
-  and right-clicking around the song doesn't move the editor.
+- **Chord edits keep working on a `Track`** (`songAsTrack` / `withTrack`) rather than every function learning
+  about songs: the chord editing rules didn't change when songs arrived, nor when groups replaced sections.
+- **One undo history for the song** (which would otherwise make undoing a key change ambiguous).
+- **Bass and drums are segments of their own** (T36, `Segment.parts`): the chords play as one segment over the
+  whole song, so a lane clip's edge never cuts a held chord; each bass clip reads the chords above it.
+- **A synth per sound, not a synth swap mid-song** (T24): swapping disposes the old synth, which cuts its tails and
+  races the notes Tone already queued ahead; keeping one per sound in use avoids both.
 - **A lookahead limiter in an AudioWorklet, not Web Audio's compressor, a clipper or quieter presets** (owner's
   call, T28): `DynamicsCompressorNode` (behind `Tone.Limiter`) has a soft knee, a ratio of at most 20 and automatic
   makeup gain, so it's never a brickwall (a hard-knee one still peaked +2 dBFS); a clipper crunches kicks; turning
@@ -1099,13 +1064,13 @@ These were discussed and chosen deliberately; don't "fix" them without asking.
 - **Standalone everywhere, with a welcome for the iPhone catch** (owner's call, T33, reversing T30's `display:
   browser`): the alternative, `minimal-ui` (installable on computers and Android, a Safari bookmark on iPhone),
   couldn't be checked without a device and isn't an app on iPhone.
-- **Double/Half ripple the chords after them, and never grow the track** (T35): "as if that stretch played at a
-  different speed" keeps touching chords touching; growing the section's length instead would break the
-  fixed-length model, so a Double that doesn't fit is disabled with the reason.
-- **A section's color is fixed when it's made** (T35), not derived from its name or position: renaming or
-  reordering never repaints it, and duplicates can differ from the original.
-- **The saved history stores each section once** (owner's call in T23): plain copies would let one big song fill the
-  browser's storage, and full storage silently stops saving.
+- **Double/Half ripple the chords after them, and never grow the song** (T35): "as if that stretch played at a
+  different speed" keeps touching chords touching; a Double that doesn't fit is disabled with the reason.
+- **A group's color is fixed when it's made** (from its name's kind, T35 for sections), not derived from its name or
+  position: renaming or moving never repaints it.
+- **The saved history stores shared parts once** (owner's call in T23, again in T37): plain copies let one big song
+  fill the browser's storage, and full storage stops saving (shown since T30). T23 pooled sections; with one
+  timeline T37 pools each chord, group, lane clip and groove, since an edit changes one or two of them.
 
 ## Planned / possible next
 
@@ -1168,14 +1133,17 @@ them up.
   - `grooves.ts`: groove settings, presets, matching, validation.
   - `sound.ts`: instrument presets (Tone options as data), brightness → cutoff, levels.
   - `midi.ts`: MIDI export of any parts, from `renderSegments` (`songMidi`; `trackMidi` is one segment), with markers.
-- `src/song.ts`: the `Song` document (sections, arrangement, shared key/tempo/meter), validation (`isSong`),
-  migration from tracks (`migrateSong`), packed history storage, the lenses (`sectionTrack`, `withSectionTrack`),
-  section edits (add / rename / copy / remove), labels and colors, `changedSection`, song-wide changes, the
-  arrangement (`blockSpans`, `songTicks`, `songSegments`, `insertBlocks`, `moveBlocks`, `duplicateBlocks`,
-  `removeBlocks`, `forkBlock`, `blockGap`, `stepGap`) and `formatDuration`.
-- `src/track.ts`: the `Track` type (one section seen with the song's settings: chords, key, meter, groove, BPM;
+- `src/song.ts`: the `Song` document (one timeline: chords, groups, Bass & Drums lane clips, key/tempo/meter,
+  length, groove), validation (`isSong`), migration from tracks and T23–T35 sectioned songs (`migrateSong`,
+  `unpackSongHistory` for old packed histories), the `Track` lens (`songAsTrack`, `withTrack`), length
+  (`ensureBars`, `setSongBars`), groups (`GROUP_LABELS`, `createGroup`, `moveGroup`, `resizeGroup`, `duplicateGroup`,
+  `ungroup`, `deleteGroupWithChords`, `canPlaceGroup`, `clipsInRange`, …), lane clips (`effectiveBassClips`,
+  `materializeSpans`, `addSpanClip`, `moveSpanClip`, `resizeSpanClip`, `splitSpanClip`, `duplicateSpanClip`),
+  song-wide changes (`applySongGroove`, `rescaleSong`, `mapSongChords`, `songWithProgression`), playback
+  (`songTicks`, `songSegments`) and `formatDuration`.
+- `src/track.ts`: the `Track` type (the song's chords seen with its settings: chords, key, meter, groove, BPM;
   tempo bounds), defaults, validation, migration of stored tracks, `withMusic`.
-- `src/color.ts`: section colors (`distinctColor`, `SECTION_SWATCHES`, `colorDistance` in OKLab, `isHexColor`).
+- `src/color.ts`: group colors (`distinctColor`, `SECTION_SWATCHES`, `colorDistance` in OKLab, `isHexColor`).
 - `src/names.ts`: `uniqueName` ("Verse 2", "Untitled session 3"), `exportFileName` ("My song - Bass.wav").
 - `src/download.ts`: `downloadFile` (save bytes as a file: backups, MIDI, WAV).
 - `src/history.ts`: undo/redo (pure transitions + `useHistory`, optionally persisted, with `encode`/`decode`).
@@ -1196,22 +1164,22 @@ them up.
 - `src/dropLabel.ts`: drag preview labels (`describeDrop`, `heldName`; `describeBlockDrop` for the song), and what a
   screen reader hears (`clipSpokenName`, `blockSpokenName`, `spokenPosition`, `doneLabel`).
 - `src/components/`
-  - `Timeline.tsx`: ruler + playhead, track, clips, resize handles, drag preview tags,
-    and the empty track's start buttons (passed in as `emptyState`).
-    Converts pointer positions to ticks; holds no editing rules.
+  - `Timeline.tsx`: ruler + playhead + loop bracket, the group rail (header drag/copy/resize), the track, clips,
+    resize handles, drag preview tags, the time-range band, and the empty track's start buttons (passed in as
+    `emptyState`). Converts pointer positions to ticks; holds no editing rules.
+  - `ZoomNavigator.tsx`: the zoom/pan overview bar. `InstrumentTracks.tsx`: the Bass & Drums lanes
+    (`InstrumentLanes`) and the left track headers (`TrackHeaders`).
   - `useChordDrag.ts`: pointer drag for clips (click vs drag threshold, Esc cancel,
     click modifiers, live copy/free modifiers).
   - `TimeSignatureControl.tsx`: preset menu + Custom pickers.
   - `SongMenu.tsx`: the song button and popover; `KeyPanel.tsx` (the key, its left half) and
     `OptionsMenu.tsx` (`TempoInput`, `TimingFields`: time signature, length, grid) fill it.
-  - `Panel.tsx`: the collapsible panel (Song, Voicing, Instruments). The chord details are a plain
-    `section.details-panel` (no X).
+  - `BottomDock.tsx`: the dock (tabs, preset select, and its bodies: inspector, batch bar, group bar, time-range
+    bar, quick starters, instruments). `RandomMenu.tsx`: the Random ▾ menu.
   - `Modal.tsx`: the modal window both browsers use (portal, backdrop, Esc, Tab kept inside, focus taken
     back; the app's shortcuts are off while a `.modal-backdrop` exists).
-  - `ChordMenu.tsx`: the right-click / ⋯ menu of actions on chords (rows come from `App`), reused for sections and
-    empty track space. `ColorMenu.tsx`: a section's color (same frame).
-  - `SectionBar.tsx`: the section chips and "+ Section" (see Visual design); `tint.ts` their color.
-  - `SongPanel.tsx` (the Song panel and song timeline) + `useBlockDrag.ts` (see The song timeline).
+  - `ChordMenu.tsx`: the right-click / ⋯ menu of actions (rows come from `App`), reused for groups, lane clips,
+    the group-name picker and empty track space. `ColorMenu.tsx`: a group's color (same frame); `tint.ts` its tint.
   - `ChordInspector.tsx`, `NotesLane.tsx`, `ProgressionBrowser.tsx` (the progression window),
     `HomeNotice.tsx`, `SaveWarning.tsx` (storage refused a save), `ErrorBoundary.tsx` (the crash screen),
     `SessionBrowser.tsx` (the sessions trigger + window),
@@ -1223,9 +1191,9 @@ them up.
 - `e2e/`: browser smoke tests (`harness.ts` starts Vite + Chrome, seeds tracks, `openLink` opens a URL in a fresh
   browser; `smoke.e2e.ts`), and `offline.e2e.ts` (a real production build served by `vite preview`: offline
   reload, a rebuild playing a deploy, the installed app's welcome).
-- `src/App.tsx`: `App` (the sessions shell, which also opens shared links) and `Workspace` (state: the song history and the edited section,
-  edited through a small `track` adapter over the lenses,
-  settings, selection, play state, playhead; wiring and layout), keyed by session. Drag previews are `planDrop(...)` rendered in place of the clips.
+- `src/App.tsx`: `App` (the sessions shell, which also opens shared links) and `Workspace` (state: the song history,
+  edited through a small `track` adapter over the lens, settings, selection, the selected group / lane clip, time
+  range, loop bracket, zoom view, play state, playhead; wiring and layout), keyed by session. Drag previews are `planDrop(...)` rendered in place of the clips.
 
 ## Conventions
 

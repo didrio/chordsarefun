@@ -463,6 +463,10 @@ export type SessionMusic = {
   bpm: number
   groove: GrooveSettings
   segments?: Segment[]
+  /** Optional explicit cue times (seconds) for highlighting groups or chords during preview. */
+  cues?: number[]
+  /** True when the session represents a multi-group song (plays once instead of looping). */
+  isSong?: boolean
 }
 
 /**
@@ -506,7 +510,7 @@ export async function previewSession(
   const chordEvents = byTick(rendered.chords)
   const bassEvents = byTick(rendered.bass)
   const drumEvents = byTick(rendered.drums)
-  const cues = song ? segs.map((seg) => sec(seg.start)) : chordTimes(clips, bpm).map((c) => c.at)
+  const cues = music.cues ?? (song ? segs.map((seg) => sec(seg.start)) : chordTimes(clips, bpm).map((c) => c.at))
   const loopSeconds = sec(totalTicks)
   const first = Tone.now() + 0.05
   /** Milliseconds until an audio-clock time, so timers follow the music without drifting. */
@@ -641,6 +645,8 @@ export type Schedule = {
   /** For the metronome and patterns. */
   sig: TimeSignature
   loop: boolean
+  /** Optional sub-range to loop within `0..totalTicks` (e.g. looping Verse → Chorus in Song view). */
+  loopRange?: { start: number; end: number } | null
   /** Called when one-shot playback reaches the end of the last chord. */
   onEnd: () => void
 }
@@ -654,7 +660,7 @@ let notes: SegmentNotes = { chords: [], bass: [], drums: [] }
  * and sounds (renderSegments). Call whenever any of it changes, playing or not; replaces the
  * previous events. At each block start the part volumes and brightness move to that block's.
  */
-export function schedule({ segments: segs, totalTicks, sig, loop, onEnd }: Schedule) {
+export function schedule({ segments: segs, totalTicks, sig, loop, loopRange, onEnd }: Schedule) {
   const t = transport()
   getGraph()
   t.cancel(0)
@@ -687,8 +693,8 @@ export function schedule({ segments: segs, totalTicks, sig, loop, onEnd }: Sched
   }
 
   t.loop = loop
-  t.loopStart = 0
-  t.loopEnd = at(totalTicks)
+  t.loopStart = loopRange ? at(loopRange.start) : 0
+  t.loopEnd = loopRange ? at(loopRange.end) : at(totalTicks)
 
   // Edits while playing: the section under the playhead sets the levels right away.
   if (t.state === 'started') applyLevelsAt(playheadTicks())
